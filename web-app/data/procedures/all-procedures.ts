@@ -71,6 +71,8 @@ export interface ProcedureDocument {
   managerEmailSentAt?: string | null;
   managerName?: string | null;
   managerEmail?: string | null;
+  defaultManagerName?: string | null;
+  defaultManagerEmail?: string | null;
   picDepartmentNama?: string | null;
 
   /** Timestamp tanggal dokumen dibuat di database */

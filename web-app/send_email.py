@@ -744,7 +744,8 @@ def check_and_send_manager_emails(conn, smtp_cfg: dict) -> None:
                 pd.pic,
                 pd.status,
                 pd.owner,
-                es.manager_name
+                COALESCE(NULLIF(pd.manager_name, ''), es.manager_name) as manager_name,
+                pd.manager_email
             FROM email_schedules es
             JOIN procedure_documents pd
               ON es.nomor_dokumen = pd.nomor_dokumen
@@ -770,14 +771,14 @@ def check_and_send_manager_emails(conn, smtp_cfg: dict) -> None:
     already_reviewed = ["Relevan", "Revisi", "Obsolete"]
 
     skip_list: list = []
-    to_send:  list = []  # (nomor, nama_dokumen, pic, owner, existing_mgr_name)
+    to_send:  list = []  # (nomor, nama_dokumen, pic, owner, assigned_mgr_name, assigned_mgr_email)
 
-    for nomor, nama_dokumen, pic, status, owner, existing_mgr_name in rows:
+    for nomor, nama_dokumen, pic, status, owner, assigned_mgr_name, assigned_mgr_email in rows:
         if status in already_reviewed:
             # PIC sudah kasih status sebelum T-1bulan tercapai -> skip, tidak perlu eskalasi.
             skip_list.append(nomor)
             continue
-        to_send.append((nomor, nama_dokumen, pic, owner, existing_mgr_name))
+        to_send.append((nomor, nama_dokumen, pic, owner, assigned_mgr_name, assigned_mgr_email))
 
     if skip_list:
         try:
@@ -797,13 +798,32 @@ def check_and_send_manager_emails(conn, smtp_cfg: dict) -> None:
 
     cur = conn.cursor()
     try:
-        for nomor, nama_dokumen, pic, owner, existing_mgr_name in to_send:
-            managers = resolve_managers(cur, pic, owner)
+        for nomor, nama_dokumen, pic, owner, assigned_mgr_name, assigned_mgr_email in to_send:
+            if assigned_mgr_name and assigned_mgr_email:
+                names = [n.strip() for n in str(assigned_mgr_name).split(",") if n.strip()]
+                emails = [e.strip() for e in str(assigned_mgr_email).split(",") if e.strip()]
+                managers = []
+                for i, email in enumerate(emails):
+                    name = names[i] if i < len(names) else email
+                    managers.append({"nama": name, "email": email})
+            elif assigned_mgr_name:
+                names = [n.strip() for n in str(assigned_mgr_name).split(",") if n.strip()]
+                managers = []
+                for n in names:
+                    cur.execute("SELECT email, nama FROM staff_directory WHERE is_manager = true AND nama ILIKE %s LIMIT 1", (n,))
+                    r = cur.fetchone()
+                    if r and r[0]:
+                        managers.append({"email": r[0], "nama": r[1] or n})
+                if not managers:
+                    managers = resolve_managers(cur, pic, owner)
+            else:
+                managers = resolve_managers(cur, pic, owner)
+
             if not managers:
                 log_warn(f"Manager tidak ditemukan untuk PIC='{pic}' Owner='{owner}' (dokumen {nomor}) — dilewati, coba lagi siklus berikutnya.")
                 unresolved.append(nomor)
                 continue
-            resolved_mgr_name = ", ".join(m["nama"] for m in managers) or existing_mgr_name or ""
+            resolved_mgr_name = ", ".join(m["nama"] for m in managers) or assigned_mgr_name or ""
             doc_mgr_names[nomor] = resolved_mgr_name
             for manager in managers:
                 key = (manager["email"], manager["nama"])

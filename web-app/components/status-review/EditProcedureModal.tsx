@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ProcedureDocument } from '@/data/procedures/all-procedures';
+import { ShieldCheck, RotateCcw, Plus, Trash2, Users } from 'lucide-react';
 
 interface EditProcedureModalProps {
   isOpen: boolean;
@@ -10,6 +11,27 @@ interface EditProcedureModalProps {
   procedure: ProcedureDocument | null;
   onSaved: () => void;
 }
+
+interface ManagerRow {
+  nama: string;
+  email: string;
+}
+
+const parseManagerString = (namesStr?: string | null, emailsStr?: string | null): ManagerRow[] => {
+  if (!namesStr && !emailsStr) return [{ nama: '', email: '' }];
+  const names = (namesStr || '').split(',').map(s => s.trim());
+  const emails = (emailsStr || '').split(',').map(s => s.trim());
+  const maxLen = Math.max(names.length, emails.length);
+  const result: ManagerRow[] = [];
+  for (let i = 0; i < maxLen; i++) {
+    const n = names[i] || '';
+    const e = emails[i] || '';
+    if (n || e) {
+      result.push({ nama: n, email: e });
+    }
+  }
+  return result.length > 0 ? result : [{ nama: '', email: '' }];
+};
 
 interface EditValues {
   namaDokumen: string;
@@ -21,6 +43,8 @@ interface EditValues {
   pic: string;
   email: string;
   blockActivity: string;
+  managerName: string;
+  managerEmail: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -40,6 +64,9 @@ interface StaffOption {
   email: string;
   jabatan: string | null;
   isManager: boolean;
+  departmentNama?: string | null;
+  unitNama?: string | null;
+  parentDepartmentNama?: string | null;
 }
 
 const emptyApproverRow = (): ApproverRow => ({ nama: '', email: '' });
@@ -381,6 +408,201 @@ function ApproverCombobox({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ManagerCombobox — Autocomplete Dropdown Nama Manager
+// Menampilkan daftar staff dengan is_manager = true, beserta departemen dan email.
+// ─────────────────────────────────────────────────────────────────────────────
+interface ManagerComboboxProps {
+  value: string;
+  email: string;
+  managerList: StaffOption[];
+  disabled?: boolean;
+  placeholder?: string;
+  className?: string;
+  onChange: (name: string, email: string) => void;
+}
+
+function ManagerCombobox({
+  value,
+  email,
+  managerList,
+  disabled,
+  placeholder = 'Pilih atau cari manager...',
+  className = '',
+  onChange,
+}: ManagerComboboxProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState(value || '');
+  const [highlightIndex, setHighlightIndex] = useState(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setQuery(value || '');
+  }, [value]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const filteredManagers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return managerList;
+
+    return managerList.filter(m => {
+      const nama = m.nama.toLowerCase();
+      const kode = (m.kode || '').toLowerCase();
+      const mail = (m.email || '').toLowerCase();
+      const dept = (m.departmentNama || m.unitNama || m.parentDepartmentNama || '').toLowerCase();
+      return nama.includes(q) || kode.includes(q) || mail.includes(q) || dept.includes(q);
+    });
+  }, [managerList, query]);
+
+  const handleSelect = (m: StaffOption) => {
+    setQuery(m.nama);
+    setIsOpen(false);
+    setHighlightIndex(-1);
+    onChange(m.nama, m.email);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const newName = e.target.value;
+    setQuery(newName);
+    setIsOpen(true);
+    setHighlightIndex(-1);
+
+    const exact = managerList.find(m => m.nama.toLowerCase().trim() === newName.toLowerCase().trim());
+    if (exact) {
+      onChange(newName, exact.email);
+    } else {
+      onChange(newName, email);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        setIsOpen(true);
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightIndex(prev => (prev < filteredManagers.length - 1 ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightIndex(prev => (prev > 0 ? prev - 1 : filteredManagers.length - 1));
+    } else if (e.key === 'Enter') {
+      if (highlightIndex >= 0 && highlightIndex < filteredManagers.length) {
+        e.preventDefault();
+        handleSelect(filteredManagers[highlightIndex]);
+      }
+    } else if (e.key === 'Escape') {
+      setIsOpen(false);
+    }
+  };
+
+  return (
+    <div className={`relative ${className || 'w-full'} ${isOpen ? 'z-40' : 'z-10'}`} ref={containerRef}>
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          value={query}
+          disabled={disabled}
+          placeholder={placeholder}
+          onChange={handleInputChange}
+          onFocus={() => setIsOpen(true)}
+          onKeyDown={handleKeyDown}
+          className={`${fieldClsFlex} w-full pr-8 text-slate-900 font-medium`}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          disabled={disabled}
+          onClick={() => setIsOpen(prev => !prev)}
+          className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 rounded transition-colors cursor-pointer"
+          title="Tampilkan daftar manager"
+        >
+          <svg
+            className={`w-4 h-4 transition-transform duration-200 ${isOpen ? 'rotate-180 text-amber-600' : ''}`}
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+      </div>
+
+      {isOpen && (
+        <div className="absolute left-0 top-full mt-1.5 w-full min-w-[280px] bg-white border border-slate-200 rounded-xl shadow-2xl z-50 overflow-hidden divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100">
+          <div className="px-3 py-1.5 bg-amber-50/70 text-[10px] text-amber-900 font-semibold flex items-center justify-between">
+            <span>Daftar Manager ({filteredManagers.length})</span>
+            <span className="text-amber-700 font-bold">Pilih untuk isi email</span>
+          </div>
+
+          <div className="max-h-52 overflow-y-auto divide-y divide-slate-50" ref={listRef}>
+            {filteredManagers.length === 0 ? (
+              <div className="px-3 py-3 text-center text-xs text-slate-500">
+                Tidak ada manager yang cocok dengan &quot;{query}&quot;
+                <div className="text-[11px] text-slate-400 mt-0.5">Nama yang Anda ketik tetap dapat disimpan</div>
+              </div>
+            ) : (
+              filteredManagers.map((m, i) => {
+                const isSelected = value.toLowerCase().trim() === m.nama.toLowerCase().trim();
+                const isHighlighted = i === highlightIndex;
+                const deptInfo = m.departmentNama || m.unitNama || m.parentDepartmentNama;
+                return (
+                  <button
+                    key={`${m.kode || m.email}-${i}`}
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      handleSelect(m);
+                    }}
+                    onMouseEnter={() => setHighlightIndex(i)}
+                    className={`w-full text-left px-3 py-2 text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                      isHighlighted
+                        ? 'bg-amber-50 text-amber-900'
+                        : isSelected
+                        ? 'bg-slate-100 text-slate-900 font-semibold border-l-4 border-amber-600'
+                        : 'hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="truncate min-w-0">
+                      <div className="font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                        <span>{m.nama}</span>
+                        {deptInfo && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">
+                            {deptInfo}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">{m.email}</div>
+                    </div>
+                    <span className="text-[10px] px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded font-bold shrink-0">
+                      MGR
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // EditProcedureModal
 // ─────────────────────────────────────────────────────────────────────────────
 export default function EditProcedureModal({
@@ -392,7 +614,7 @@ export default function EditProcedureModal({
   const [values,   setValues]   = useState<EditValues>({
     namaDokumen: '', nomorDokumen: '', levelDokumen: '',
     tanggalSelesaiApproval: '', revisi: '0', owner: '', pic: '', email: '',
-    blockActivity: '',
+    blockActivity: '', managerName: '', managerEmail: '',
   });
   const [isSaving, setIsSaving] = useState(false);
   const [error,    setError]    = useState('');
@@ -402,11 +624,20 @@ export default function EditProcedureModal({
   const [approvers,        setApprovers]        = useState<ApproverState>(emptyApproverState());
   const [approversLoading, setApproversLoading]  = useState(false);
 
-  // 🆕 Data staff & manager dari kelola-departemen untuk dropdown nama approver
+  // 🆕 Data staff & manager dari kelola-departemen untuk dropdown nama approver & manager
   const [staffList,        setStaffList]        = useState<StaffOption[]>([]);
   const [staffLoading,     setStaffLoading]     = useState(false);
 
+  // 🆕 State untuk daftar manager penanggung jawab (bisa 1 atau banyak)
+  const [managers,         setManagers]         = useState<ManagerRow[]>([{ nama: '', email: '' }]);
+
   const firstFieldRef = useRef<HTMLTextAreaElement>(null);
+
+  // 🆕 Helper data manager default & list opsi manager
+  const defaultManagerName = procedure?.defaultManagerName || '';
+  const defaultManagerEmail = procedure?.defaultManagerEmail || '';
+  const picDept = procedure?.picDepartmentNama || procedure?.owner || '';
+  const managerOptions = useMemo(() => staffList.filter(s => s.isManager), [staffList]);
 
   // Load data staff & manager dari kelola-departemen saat modal dibuka
   useEffect(() => {
@@ -432,6 +663,11 @@ export default function EditProcedureModal({
   // Prefill form saat procedure berubah
   useEffect(() => {
     if (procedure) {
+      const defaultMgr = procedure.defaultManagerName || procedure.managerName || '';
+      const defaultMgrEmail = procedure.defaultManagerEmail || procedure.managerEmail || '';
+      const initialMgrName = procedure.managerName || defaultMgr;
+      const initialMgrEmail = procedure.managerEmail || defaultMgrEmail;
+
       setValues({
         namaDokumen:            procedure.namaDokumen,
         nomorDokumen:           procedure.nomorDokumen,
@@ -442,10 +678,56 @@ export default function EditProcedureModal({
         pic:                    procedure.pic,
         email:                  procedure.email ?? '',
         blockActivity:          procedure.blockActivity ?? '',
+        managerName:            initialMgrName,
+        managerEmail:           initialMgrEmail,
       });
+
+      setManagers(parseManagerString(initialMgrName, initialMgrEmail));
       setError('');
     }
   }, [procedure]);
+
+  // 🆕 Helper untuk manipulasi baris manager (bisa 1 atau banyak)
+  const updateManagerRow = (idx: number, patch: { nama?: string; email?: string }) => {
+    setManagers(prev => {
+      const next = prev.map((row, i) => (i === idx ? { ...row, ...patch } : row));
+      const joinedNames = next.map(m => m.nama.trim()).filter(Boolean).join(', ');
+      const joinedEmails = next.map(m => m.email.trim()).filter(Boolean).join(', ');
+      setValues(v => ({ ...v, managerName: joinedNames, managerEmail: joinedEmails }));
+      return next;
+    });
+  };
+
+  const addManagerRow = () => {
+    setManagers(prev => [...prev, { nama: '', email: '' }]);
+  };
+
+  const removeManagerRow = (idx: number) => {
+    setManagers(prev => {
+      const next = prev.filter((_, i) => i !== idx);
+      const finalNext = next.length > 0 ? next : [{ nama: '', email: '' }];
+      const joinedNames = finalNext.map(m => m.nama.trim()).filter(Boolean).join(', ');
+      const joinedEmails = finalNext.map(m => m.email.trim()).filter(Boolean).join(', ');
+      setValues(v => ({ ...v, managerName: joinedNames, managerEmail: joinedEmails }));
+      return finalNext;
+    });
+  };
+
+  const handleApplyDefaultManager = () => {
+    const defaultRows = parseManagerString(defaultManagerName, defaultManagerEmail);
+    setManagers(defaultRows);
+    const joinedNames = defaultRows.map(m => m.nama.trim()).filter(Boolean).join(', ');
+    const joinedEmails = defaultRows.map(m => m.email.trim()).filter(Boolean).join(', ');
+    change('managerName', joinedNames);
+    change('managerEmail', joinedEmails);
+  };
+
+  const isDefaultManager = useMemo(() => {
+    if (!defaultManagerName) return false;
+    const curNames = managers.map(m => m.nama.trim().toLowerCase()).filter(Boolean).sort().join(',');
+    const defNames = defaultManagerName.split(',').map(s => s.trim().toLowerCase()).filter(Boolean).sort().join(',');
+    return curNames === defNames;
+  }, [managers, defaultManagerName]);
 
   // 🆕 BARU: load daftar prepared/checked/approved saat procedure berubah
   useEffect(() => {
@@ -538,6 +820,16 @@ export default function EditProcedureModal({
       const originalNomor = procedure.nomorDokumen;
       const nomorBerubah  = values.nomorDokumen.trim() !== originalNomor.trim();
 
+      const finalManagerNames = managers
+        .map(m => m.nama.trim())
+        .filter(Boolean)
+        .join(', ');
+
+      const finalManagerEmails = managers
+        .map(m => m.email.trim())
+        .filter(Boolean)
+        .join(', ');
+
       const res = await fetch(
         `/review-prosedur/api/procedures/${encodeURIComponent(originalNomor)}`,
         {
@@ -553,6 +845,8 @@ export default function EditProcedureModal({
             pic:                    values.pic,
             email:                  values.email,
             blockActivity:          values.blockActivity,
+            managerName:            finalManagerNames,
+            managerEmail:           finalManagerEmails,
           }),
         }
       );
@@ -602,6 +896,7 @@ export default function EditProcedureModal({
     namaDokumen: 'Nama', nomorDokumen: 'Nomor', levelDokumen: 'Level',
     tanggalSelesaiApproval: 'Tanggal', revisi: 'Revisi',
     owner: 'Owner', pic: 'PIC', email: 'Email', blockActivity: 'Block Activity',
+    managerName: 'Manager (MGR)', managerEmail: 'Email MGR',
   };
   const changedFields = procedure
     ? (Object.keys(values) as (keyof EditValues)[]).filter(key => {
@@ -790,15 +1085,15 @@ export default function EditProcedureModal({
                 />
               </div>
 
-              {/* Email */}
+              {/* Email PIC */}
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Email
+                  Email PIC
                 </label>
                 <AutoResizeTextarea
                   value={values.email}
                   onChange={v => change('email', v)}
-                  placeholder="Masukkan email"
+                  placeholder="Masukkan email PIC"
                   disabled={isSaving}
                   minRows={1}
                   maxRows={3}
@@ -806,8 +1101,132 @@ export default function EditProcedureModal({
                 />
               </div>
 
-              {/* 🆕 Block Activity */}
-              <div>
+              {/* ── Manager (MGR) Penanggung Jawab ── */}
+              <div className="col-span-2 bg-gradient-to-br from-amber-50/50 via-slate-50 to-white p-4 rounded-xl border border-amber-200/80 shadow-xs">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-md bg-amber-500 text-white flex items-center justify-center">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                        Manager Penanggung Jawab (MGR)
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Menerima eskalasi email jika PIC belum mereview dokumen pada bulan kedua
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Tombol Gunakan Default jika ada default dan nilainya berbeda */}
+                  {defaultManagerName && !isDefaultManager && (
+                    <button
+                      type="button"
+                      onClick={handleApplyDefaultManager}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-100/70 hover:bg-amber-200/80 rounded-lg transition-colors cursor-pointer"
+                      title="Kembalikan ke Manager default sesuai departemen PIC"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Gunakan Default
+                    </button>
+                  )}
+                </div>
+
+                {/* Keterangan Manager Default dari Departemen */}
+                <div className="mb-3 px-3 py-2 bg-white/80 rounded-lg border border-slate-200/70 text-xs flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-slate-600">
+                    Default Departemen ({picDept}):{' '}
+                    <strong className="text-slate-800">
+                      {defaultManagerName ? defaultManagerName : 'Belum ditentukan di Kelola Departemen'}
+                    </strong>
+                    {defaultManagerEmail && (
+                      <span className="text-slate-400 text-[11px] ml-1">({defaultManagerEmail})</span>
+                    )}
+                  </span>
+                  {defaultManagerName && isDefaultManager && (
+                    <span className="text-[11px] px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded font-medium">
+                      Aktif (Default)
+                    </span>
+                  )}
+                  {defaultManagerName && !isDefaultManager && managers.some(m => m.nama.trim()) && (
+                    <span className="text-[11px] px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded font-medium">
+                      Kustom ({managers.filter(m => m.nama.trim()).length} Manager)
+                    </span>
+                  )}
+                </div>
+
+                {/* Header Kolom Baris Manager */}
+                <div className="flex gap-2 items-center text-xs font-semibold text-slate-600 mb-1.5 px-0.5">
+                  <div className="w-1/2">
+                    Nama Manager{' '}
+                    <span className="text-slate-400 font-normal">
+                      ({managers.length} Manager)
+                    </span>
+                  </div>
+                  <div className="flex-1">Email Manager</div>
+                  <div className="w-9 shrink-0"></div>
+                </div>
+
+                {/* List Baris Manager */}
+                <div className="space-y-2.5">
+                  {managers.map((row, idx) => (
+                    <div key={idx} className="flex gap-2 items-start">
+                      <ManagerCombobox
+                        value={row.nama}
+                        email={row.email}
+                        managerList={managerOptions}
+                        disabled={isSaving}
+                        placeholder={`Pilih atau ketik nama manager ${idx + 1}...`}
+                        className="w-1/2 min-w-0"
+                        onChange={(newName, newEmail) => {
+                          updateManagerRow(idx, {
+                            nama: newName,
+                            ...(newEmail ? { email: newEmail } : {}),
+                          });
+                        }}
+                      />
+
+                      <input
+                        type="email"
+                        value={row.email}
+                        onChange={e => updateManagerRow(idx, { email: e.target.value })}
+                        placeholder="Email manager..."
+                        disabled={isSaving}
+                        className={`${fieldClsFlex} flex-1 min-w-0`}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => removeManagerRow(idx)}
+                        disabled={isSaving || (managers.length === 1 && !row.nama && !row.email)}
+                        title={managers.length > 1 ? 'Hapus baris manager ini' : 'Kosongkan baris'}
+                        className="w-9 h-10 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400 cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Tombol Tambah Manager & Keterangan */}
+                <div className="mt-3 pt-2.5 border-t border-amber-200/60 flex items-center justify-between flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={addManagerRow}
+                    disabled={isSaving}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100/80 hover:bg-amber-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus size={14} />
+                    <span>+ Tambah Manager</span>
+                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    Dokumen dapat memiliki 1 atau lebih manager penanggung jawab
+                  </span>
+                </div>
+              </div>
+
+              {/* 🆕 Block Activity — col-span-2 */}
+              <div className="col-span-2">
                 <label className="block text-sm font-semibold text-slate-700 mb-1.5">
                   Block Activity
                 </label>

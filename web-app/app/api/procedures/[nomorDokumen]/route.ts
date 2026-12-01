@@ -26,6 +26,8 @@ export async function PATCH(
       pic,
       email,
       blockActivity, // 🆕
+      managerName,   // 🆕
+      managerEmail,  // 🆕
     } = body;
 
     if (!namaDokumen || !levelDokumen || !owner || !pic) {
@@ -53,6 +55,8 @@ export async function PATCH(
     }
 
     const finalNomor = nomorDokumenBaru?.trim() || nomorDokumen;
+    const finalManagerName = (managerName !== undefined && managerName !== null && String(managerName).trim()) ? String(managerName).trim() : null;
+    const finalManagerEmail = (managerEmail !== undefined && managerEmail !== null && String(managerEmail).trim()) ? String(managerEmail).trim() : null;
 
     const result = await client.query(
       `UPDATE procedure_documents
@@ -66,8 +70,10 @@ export async function PATCH(
          pic                       = $7,
          email                     = $8,
          block_activity            = $9,
+         manager_name              = $10,
+         manager_email             = $11,
          updated_at                = CURRENT_TIMESTAMP
-       WHERE nomor_dokumen = $10
+       WHERE nomor_dokumen = $12
        RETURNING *`,
       [
         namaDokumen,
@@ -79,6 +85,8 @@ export async function PATCH(
         pic,
         email || '',
         blockActivity ?? null, // 🆕
+        finalManagerName,
+        finalManagerEmail,
         nomorDokumen,
       ]
     );
@@ -86,6 +94,30 @@ export async function PATCH(
     if (result.rows.length === 0) {
       await client.query('ROLLBACK');
       return NextResponse.json({ error: 'Dokumen tidak ditemukan' }, { status: 404 });
+    }
+
+    // Sinkronkan manager_name ke email_schedules jika ada
+    await client.query(
+      `UPDATE email_schedules
+       SET manager_name = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE nomor_dokumen = $2 OR nomor_dokumen = $3`,
+      [finalManagerName, finalNomor, nomorDokumen]
+    );
+
+    // Jika status saat ini terkait pengiriman ke MGR, perbarui nama manager pada label status
+    const curStatus = result.rows[0].status;
+    let newDocStatus = curStatus;
+    if (curStatus.startsWith('Belum dikirim ke MGR')) {
+      newDocStatus = finalManagerName ? `Belum dikirim ke MGR (${finalManagerName})` : 'Belum dikirim ke MGR';
+    } else if (curStatus.startsWith('Telah terkirim ke MGR')) {
+      newDocStatus = finalManagerName ? `Telah terkirim ke MGR (${finalManagerName})` : 'Telah terkirim ke MGR';
+    }
+    if (newDocStatus !== curStatus) {
+      await client.query(
+        `UPDATE procedure_documents SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE nomor_dokumen = $2`,
+        [newDocStatus, finalNomor]
+      );
+      result.rows[0].status = newDocStatus;
     }
 
     // Update referensi di tabel lain jika nomor berubah
@@ -139,6 +171,8 @@ export async function PATCH(
       pic: row.pic,
       email: row.email,
       blockActivity: row.block_activity, // 🆕
+      managerName: row.manager_name,
+      managerEmail: row.manager_email,
       status: row.status,
     });
   } catch (error: any) {

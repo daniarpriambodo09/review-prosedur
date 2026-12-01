@@ -717,6 +717,11 @@ export default function DocumentDetailPage() {
                             Dept PIC: {doc.picDepartmentNama}
                           </span>
                         )}
+                        {doc.managerName && doc.managerName.includes(',') && (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200">
+                            {doc.managerName.split(',').filter(Boolean).length} Manager
+                          </span>
+                        )}
                       </div>
                       <h4 className="text-xs font-bold text-slate-900 mt-0.5">
                         {doc.managerName || 'Belum Terdaftar / Belum Ditugaskan'}
