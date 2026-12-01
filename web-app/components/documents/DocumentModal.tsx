@@ -2,7 +2,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Printer, Download, Upload } from 'lucide-react';
+import { Printer, Download, Upload, Maximize2, Minimize2 } from 'lucide-react';
 import AnnotatablePDFViewer from './AnnotatablePDFViewer';
 import FileUploader from './FileUploader';
 import VersionToggleBar, { type VersionOption } from './VersionToggleBar';
@@ -83,22 +83,23 @@ export default function DocumentModal({
   onClose,
   nomorDokumen,
   namaDokumen,
-  hideUpload    = false,
+  hideUpload = false,
   markSeenOnOpen = false,
   onReviewSeen,
   documentStatus,
   annotatorIdentity,
 }: DocumentModalProps) {
-  const [fileInfo,     setFileInfo]     = useState<FileInfo | null>(null);
-  const [loading,      setLoading]      = useState(false);
+  const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
+  const [loading, setLoading] = useState(false);
   const [showUploader, setShowUploader] = useState(false);
-  const [blobUrl,      setBlobUrl]      = useState<string | null>(null);
-  const [isPrinting,   setIsPrinting]   = useState(false);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const blobRef = useRef<string | null>(null);
 
   // 🆕 State untuk fitur Bandingkan Dokumen (versi lama vs baru)
-  const [versions,           setVersions]           = useState<FileInfo[]>([]);
-  const [viewing,            setViewing]            = useState<'current' | 'previous'>('current');
+  const [versions, setVersions] = useState<FileInfo[]>([]);
+  const [viewing, setViewing] = useState<'current' | 'previous'>('current');
   const [localStatusOverride, setLocalStatusOverride] = useState<string | null>(null);
 
   // ── Fetch metadata file aktif ─────────────────────────────────────────────
@@ -145,7 +146,7 @@ export default function DocumentModal({
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
-      const url  = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+      const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
       if (blobRef.current) URL.revokeObjectURL(blobRef.current);
       blobRef.current = url;
       setBlobUrl(url);
@@ -158,6 +159,7 @@ export default function DocumentModal({
   useEffect(() => {
     if (isOpen && nomorDokumen) {
       setShowUploader(false);
+      setIsFullscreen(false);
       setBlobUrl(null);
       setViewing('current');
       setLocalStatusOverride(null);
@@ -169,6 +171,8 @@ export default function DocumentModal({
           onReviewSeen?.(nomorDokumen);
         });
       }
+    } else if (!isOpen) {
+      setIsFullscreen(false);
     }
 
     return () => {
@@ -199,19 +203,27 @@ export default function DocumentModal({
     }
   }, [displayFile?.filePath, fetchBlobForDownload]);
 
-  // ── Tutup dengan Escape ───────────────────────────────────────────────────
+  // ── Tutup dengan Escape (keluar Full Screen dulu jika aktif) ───────────────
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          setIsFullscreen(false);
+        } else {
+          onClose();
+        }
+      }
+    };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, onClose]);
+  }, [isOpen, isFullscreen, onClose]);
 
   const handleDownload = () => {
     if (!blobUrl || !displayFile) return;
-    const a      = document.createElement('a');
-    a.href       = blobUrl;
-    a.download   = displayFile.fileName || `${nomorDokumen}.pdf`;
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = displayFile.fileName || `${nomorDokumen}.pdf`;
     a.click();
   };
 
@@ -284,17 +296,26 @@ export default function DocumentModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className={`fixed inset-0 flex items-center justify-center transition-all duration-200 ${isFullscreen ? 'z-[70] p-0' : 'z-50 p-4'
+        }`}
       style={{ backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)' }}
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={e => { if (e.target === e.currentTarget && !isFullscreen) onClose(); }}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[92vh] max-h-[92vh] flex flex-col overflow-hidden"
+        className={`bg-white shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${isFullscreen
+            ? 'w-full h-full max-w-none max-h-none rounded-none'
+            : 'rounded-2xl w-full max-w-5xl h-[92vh] max-h-[92vh]'
+          }`}
       >
         {/* ── Header ── */}
-        <div className="flex items-start justify-between px-6 py-4 bg-gradient-to-r from-blue-50 to-slate-50 border-b border-slate-200 flex-shrink-0">
-          <div className="min-w-0 flex-1 pr-4">
-            <h2 className="text-lg font-bold text-slate-900 truncate">{namaDokumen}</h2>
+        <div
+          className={`flex items-start justify-between gap-3 bg-gradient-to-r from-blue-50 to-slate-50 border-b border-slate-200 flex-shrink-0 ${isFullscreen ? 'px-5 py-2.5' : 'px-6 py-4'
+            }`}
+        >
+          <div className="min-w-0 flex-1 pr-2">
+            <h2 className={`${isFullscreen ? 'text-base' : 'text-lg'} font-bold text-slate-900 truncate`}>
+              {namaDokumen}
+            </h2>
             <div className="flex items-center gap-3 mt-1 flex-wrap">
               <span className="text-xs text-slate-500">
                 Nomor Dokumen:{' '}
@@ -319,15 +340,41 @@ export default function DocumentModal({
               )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 hover:text-slate-700 transition-all"
-            title="Tutup"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {!showUploader && (
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(prev => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all active:scale-95 cursor-pointer ${isFullscreen
+                    ? 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                    : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700 shadow-2xs'
+                  }`}
+                title={isFullscreen ? 'Keluar dari mode Full Screen (Esc)' : 'Tampilkan PDF layar penuh'}
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 size={14} />
+                    <span className="hidden sm:inline">Keluar Full Screen</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 size={14} />
+                    <span className="hidden sm:inline">Full Screen</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 hover:text-slate-700 transition-all cursor-pointer"
+              title="Tutup"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* 🆕 Toggle Bandingkan Dokumen — hanya muncul selama status masih
@@ -397,13 +444,16 @@ export default function DocumentModal({
         </div>
 
         {/* ── Footer ── */}
-        <div className="flex items-center justify-between px-6 py-3 border-t border-slate-200 bg-slate-50 flex-shrink-0">
+        <div
+          className={`flex items-center justify-between border-t border-slate-200 bg-slate-50 flex-shrink-0 ${isFullscreen ? 'px-5 py-2' : 'px-6 py-3'
+            }`}
+        >
           <p className="text-xs text-slate-500">
             {loading
               ? 'Memuat...'
               : displayFile
-              ? (canCompare && viewing === 'previous' ? 'Menampilkan dokumen versi lama' : 'Dokumen tersedia untuk diunduh')
-              : 'Belum ada dokumen yang diupload'}
+                ? (canCompare && viewing === 'previous' ? 'Menampilkan dokumen versi lama' : 'Dokumen tersedia untuk diunduh')
+                : 'Belum ada dokumen yang diupload'}
           </p>
           <div className="flex gap-3">
             {displayFile && blobUrl && !showUploader && (
@@ -430,7 +480,7 @@ export default function DocumentModal({
 
             {!hideUpload && !showUploader && (
               <button
-                onClick={() => setShowUploader(true)}
+                onClick={() => { setIsFullscreen(false); setShowUploader(true); }}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition-all flex items-center gap-2"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

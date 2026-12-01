@@ -36,6 +36,8 @@ import {
   Lock,
   LayoutDashboard,
   LogOut,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface RejectionInfo {
@@ -272,6 +274,24 @@ function AccPageContent() {
 
   // Mobile Tab Switcher: 'pdf' (Lihat PDF) atau 'approval' (Form ACC)
   const [mobileTab, setMobileTab] = useState<'pdf' | 'approval'>('pdf');
+
+  // Mode Full Screen untuk pratinjau PDF di halaman ini
+  const [isPdfFullscreen, setIsPdfFullscreen] = useState(false);
+
+  // Kunci scroll halaman & dukung tombol Escape untuk keluar dari Full Screen PDF
+  useEffect(() => {
+    if (!isPdfFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPdfFullscreen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPdfFullscreen]);
 
   // Fetch data approval dari token
   useEffect(() => {
@@ -523,11 +543,17 @@ function AccPageContent() {
         </div>
 
         {/* ── BAGIAN KIRI: Area Pratinjau Dokumen PDF (~68% width) ── */}
-        <section className={`flex-1 flex-col bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden min-h-[580px] lg:min-h-[calc(100vh-5.8rem)] ${
-          mobileTab === 'pdf' ? 'flex' : 'hidden lg:flex'
-        }`}>
+        <section className={
+          isPdfFullscreen
+            ? 'fixed inset-0 z-[70] flex flex-col bg-white w-full h-full rounded-none border-0 shadow-none overflow-hidden'
+            : `flex-1 flex-col bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden min-h-[580px] lg:min-h-[calc(100vh-5.8rem)] ${
+                mobileTab === 'pdf' ? 'flex' : 'hidden lg:flex'
+              }`
+        }>
           {/* Header Toolbar Pratinjau PDF */}
-          <div className="px-5 py-3 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/90 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+          <div className={`border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-slate-50/90 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 ${
+            isPdfFullscreen ? 'px-5 py-2.5' : 'px-5 py-3'
+          }`}>
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0 border border-rose-100 shadow-2xs">
                 <FileText size={18} className="stroke-[2.2]" />
@@ -549,7 +575,7 @@ function AccPageContent() {
               </div>
             </div>
 
-            {/* Versi Compare, Download & New Tab Controls */}
+            {/* Versi Compare, Download, New Tab & Full Screen Controls */}
             <div className="flex items-center gap-2 flex-wrap">
               {canCompare && currentFile && previousFile && (
                 <div className="scale-95 origin-right">
@@ -565,6 +591,7 @@ function AccPageContent() {
               {displayFilePath && (
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={handleDownload}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer"
                     title="Unduh file PDF ini ke komputer"
@@ -573,6 +600,7 @@ function AccPageContent() {
                     <span className="hidden sm:inline">Download PDF</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleOpenNewTab}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer"
                     title="Buka PDF di tab baru browser"
@@ -580,15 +608,37 @@ function AccPageContent() {
                     <ExternalLink size={13} className="text-slate-500" />
                     <span className="hidden md:inline">Buka di Tab Baru</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPdfFullscreen(prev => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer ${
+                      isPdfFullscreen
+                        ? 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white'
+                        : 'border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700'
+                    }`}
+                    title={isPdfFullscreen ? 'Keluar dari mode Full Screen (Esc)' : 'Tampilkan PDF layar penuh di halaman ini'}
+                  >
+                    {isPdfFullscreen ? (
+                      <>
+                        <Minimize2 size={13} />
+                        <span>Keluar Full Screen</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 size={13} />
+                        <span className="hidden sm:inline">Full Screen</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               )}
             </div>
           </div>
 
           {/* Area Render PDF Asli (Native Browser Viewer) */}
-          <div className="flex-1 bg-slate-100/60 overflow-hidden relative min-h-[500px] flex flex-col">
+          <div className="flex-1 min-h-0 bg-slate-100/60 overflow-hidden relative flex flex-col">
             {displayFilePath ? (
-              <div className="w-full h-full flex-1">
+              <div className="w-full h-full flex-1 flex flex-col min-h-0">
                 <PDFViewer
                   filePath={displayFilePath}
                   fileName={currentFile?.fileName || `${info.nomorDokumen}.pdf`}
@@ -608,19 +658,21 @@ function AccPageContent() {
           </div>
 
           {/* Sticky Mobile Floating Pill to jump to Approval form */}
-          <div className="lg:hidden p-3 bg-white/95 border-t border-slate-200 flex items-center justify-between gap-3 shadow-lg flex-shrink-0">
-            <span className="text-[11px] text-slate-500 truncate">
-              Selesai membaca dokumen?
-            </span>
-            <button
-              type="button"
-              onClick={() => setMobileTab('approval')}
-              className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md active:scale-95 flex-shrink-0"
-            >
-              <span>Buka Form ACC</span>
-              <ChevronRight size={14} />
-            </button>
-          </div>
+          {!isPdfFullscreen && (
+            <div className="lg:hidden p-3 bg-white/95 border-t border-slate-200 flex items-center justify-between gap-3 shadow-lg flex-shrink-0">
+              <span className="text-[11px] text-slate-500 truncate">
+                Selesai membaca dokumen?
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileTab('approval')}
+                className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md active:scale-95 flex-shrink-0"
+              >
+                <span>Buka Form ACC</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* ── BAGIAN KANAN: Panel Persetujuan & Alur (~32% width, max 430px) ── */}

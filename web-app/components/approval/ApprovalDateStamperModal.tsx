@@ -24,6 +24,8 @@ import {
   CheckCircle2,
   Pencil,
   Info,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { ApprovalDocumentItem } from './ApprovalTable';
 
@@ -96,6 +98,26 @@ export default function ApprovalDateStamperModal({
 
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Reset fullscreen saat modal ditutup & dukung Escape (keluar fullscreen dulu, lalu tutup modal)
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFullscreen(false);
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          setIsFullscreen(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isFullscreen, onClose]);
 
   const pdfDocRef = useRef<any>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -446,10 +468,20 @@ export default function ApprovalDateStamperModal({
   if (!isOpen || !doc) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-[96vw] xl:max-w-7xl h-[94vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200">
+    <div
+      className={`fixed inset-0 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-200 ${
+        isFullscreen ? 'z-[70] p-0' : 'z-50 p-2 sm:p-4'
+      }`}
+    >
+      <div
+        className={`bg-white shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
+          isFullscreen
+            ? 'w-full h-full max-w-none rounded-none border-0'
+            : 'w-full max-w-[96vw] xl:max-w-7xl h-[94vh] rounded-2xl border border-slate-200'
+        }`}
+      >
         {/* ── 1. Header Minimalis & Ramping ── */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 bg-white">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-200 bg-white flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center border shadow-2xs flex-shrink-0 ${
@@ -482,13 +514,38 @@ export default function ApprovalDateStamperModal({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors flex-shrink-0"
-            title="Tutup (Esc)"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(prev => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
+                isFullscreen
+                  ? 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white'
+                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+              }`}
+              title={isFullscreen ? 'Keluar dari mode Full Screen (Esc)' : 'Tampilkan PDF layar penuh'}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 size={14} />
+                  <span className="hidden sm:inline">Keluar Full Screen</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 size={14} />
+                  <span className="hidden sm:inline">Full Screen</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors flex-shrink-0 cursor-pointer"
+              title="Tutup (Esc)"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         {/* ── 2. Toolbar Kontrol Satu Baris (Ramping & Fungsional) ── */}

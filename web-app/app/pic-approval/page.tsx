@@ -35,6 +35,8 @@ import {
   Tag,
   Workflow,
   Lock,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface ApproverItem {
@@ -283,6 +285,26 @@ export default function PICApprovalPage() {
 
   // Modal Preview PDF
   const [previewPdfDoc, setPreviewPdfDoc] = useState<{ filePath: string; fileName: string; nomorDokumen: string } | null>(null);
+  const [isPdfFullscreen, setIsPdfFullscreen] = useState(false);
+
+  // Reset full screen saat modal preview PDF ditutup/berganti & dukung tombol Escape
+  useEffect(() => {
+    if (!previewPdfDoc) {
+      setIsPdfFullscreen(false);
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isPdfFullscreen) {
+          setIsPdfFullscreen(false);
+        } else {
+          setPreviewPdfDoc(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewPdfDoc, isPdfFullscreen]);
 
   // Modal Detail Alur
   const [detailDoc, setDetailDoc] = useState<ApprovalDocument | null>(null);
@@ -1384,30 +1406,73 @@ export default function PICApprovalPage() {
 
       {/* ─── Modal Preview PDF ────────────────────────────────────────────────── */}
       {previewPdfDoc && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+        <div
+          className={`fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center animate-in fade-in duration-150 ${
+            isPdfFullscreen ? 'z-[70] p-0' : 'z-50 p-3 sm:p-5'
+          }`}
+          onClick={e => {
+            if (e.target === e.currentTarget && !isPdfFullscreen) {
+              setPreviewPdfDoc(null);
+            }
+          }}
+        >
+          <div
+            className={`bg-white shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
+              isPdfFullscreen
+                ? 'w-full h-full max-w-none rounded-none border-0'
+                : 'rounded-2xl w-full max-w-5xl h-[90vh] border border-slate-200'
+            }`}
+          >
             {/* Header Modal */}
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-indigo-100 flex items-center justify-center text-indigo-700 shadow-2xs">
+            <div className={`border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50 flex-shrink-0 ${
+              isPdfFullscreen ? 'px-5 py-2.5' : 'px-5 py-3.5'
+            }`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-indigo-100 flex items-center justify-center text-indigo-700 shadow-2xs flex-shrink-0">
                   <FileText className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-800 text-sm leading-none">{previewPdfDoc.nomorDokumen}</h3>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-slate-800 text-sm leading-none truncate">{previewPdfDoc.nomorDokumen}</h3>
                   <p className="text-xs text-slate-500 truncate max-w-md mt-0.5">{previewPdfDoc.fileName}</p>
                 </div>
               </div>
 
-              <button
-                onClick={() => setPreviewPdfDoc(null)}
-                className="w-8 h-8 rounded-xl hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsPdfFullscreen(prev => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
+                    isPdfFullscreen
+                      ? 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white'
+                      : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                  }`}
+                  title={isPdfFullscreen ? 'Keluar dari mode Full Screen (Esc)' : 'Tampilkan PDF layar penuh'}
+                >
+                  {isPdfFullscreen ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Keluar Full Screen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Full Screen</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPdfDoc(null)}
+                  className="w-8 h-8 rounded-xl hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
+                  title="Tutup"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Viewer Body */}
-            <div className="flex-1 bg-slate-100 overflow-hidden relative">
+            <div className="flex-1 min-h-0 flex flex-col bg-slate-100 overflow-hidden relative">
               <PDFViewer
                 filePath={previewPdfDoc.filePath}
                 fileName={previewPdfDoc.fileName}
