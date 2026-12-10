@@ -30,6 +30,12 @@ import { getActiveSmtpSettings } from './mailer';
 import { generateFirstPage, type ApprovalPerson } from './pdfFirstPage';
 import { generateLastPage, type RevisionEntry } from './pdfLastPage';
 import { assembleFinalDocument } from './pdfMerge';
+import {
+  stampCustomBarcodesOnPdf,
+  type ApprovalMode,
+  type CustomBarcodeConfig,
+  type StampedBarcodeInput,
+} from './pdfCustomBarcode';
 import { incrementRevision } from './revisionHelper';
 
 const UPLOAD_DIR = path.join(process.cwd(), 'public', 'uploads', 'documents');
@@ -122,7 +128,9 @@ export async function finalizeApprovalCycle(
 ): Promise<void> {
   const docResult = await client.query(
     `SELECT nama_dokumen, level_dokumen, tanggal_selesai_approval, revisi,
-            block_activity, uses_last_page_template
+            block_activity, uses_last_page_template,
+            COALESCE(approval_mode, 'normal') AS approval_mode,
+            custom_barcode_positions
      FROM procedure_documents WHERE nomor_dokumen = $1`,
     [nomorDokumen]
   );
@@ -134,6 +142,19 @@ export async function finalizeApprovalCycle(
   const nextRevisi              = incrementRevision(currentRevisi);
   const blockActivity           = docResult.rows[0].block_activity;
   const hadLastPageTemplate     = docResult.rows[0].uses_last_page_template === true;
+
+  // Cek mode approval & konfigurasi barcode dari cycle (snapshot saat start), fallback ke dokumen
+  const cycleMetaRes = await client.query(
+    `SELECT COALESCE(approval_mode, 'normal') AS approval_mode, custom_barcode_positions
+     FROM procedure_approval_cycles WHERE id = $1`,
+    [cycleId]
+  );
+  const approvalMode: ApprovalMode =
+    (cycleMetaRes.rows[0]?.approval_mode || docResult.rows[0].approval_mode) === 'custom'
+      ? 'custom'
+      : 'normal';
+  const customBarcodeConfig: CustomBarcodeConfig | null =
+    cycleMetaRes.rows[0]?.custom_barcode_positions || docResult.rows[0].custom_barcode_positions || null;
 
   // Tanggal Selesai Approval otomatis terisi tanggal hari ini saat semua tahap approval selesai
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -154,6 +175,7 @@ export async function finalizeApprovalCycle(
   // Aturan unit: jika ada section & department, ambil section saja. Jika hanya salah satu, ambil yang ada.
   const actionsResult = await client.query(
     `SELECT
+       a.approver_id,
        a.role,
        COALESCE(NULLIF(TRIM(a.nama), ''), NULLIF(TRIM(st.nama), ''), a.email) AS nama,
        a.email,
@@ -194,17 +216,27 @@ export async function finalizeApprovalCycle(
     [cycleId]
   );
 
+  interface AccActionWithMeta extends ApprovalPerson {
+    approverId: number | null;
+    role: 'prepared' | 'checked' | 'approved';
+  }
+
+  const allAccActions: AccActionWithMeta[] = [];
   const byRole: Record<'prepared' | 'checked' | 'approved', ApprovalPerson[]> = {
     prepared: [], checked: [], approved: [],
   };
   for (const row of actionsResult.rows) {
-    byRole[row.role as 'prepared' | 'checked' | 'approved'].push({
+    const person: AccActionWithMeta = {
+      approverId: row.approver_id ?? null,
+      role: row.role as 'prepared' | 'checked' | 'approved',
       nama: row.nama,
       email: row.email,
       verificationCode: row.verification_code,
       jabatan: row.jabatan || null,
       unit: row.unit || null,
-    });
+    };
+    byRole[person.role].push(person);
+    allAccActions.push(person);
   }
 
   // Ambil file aktif saat ini (yang akan diganti halaman pertama & terakhirnya)
@@ -233,31 +265,109 @@ export async function finalizeApprovalCycle(
     const smtpSettings = await getActiveSmtpSettings(client);
     const appUrl = smtpSettings?.appUrl || '';
 
-    // 1. Generate halaman 1 baru
-    // 1. Generate halaman 1 baru (Cover approval Prepared/Checked/Approved)
-    const newFirstPageBytes = await generateFirstPage({
-      nomorDokumen,
-      namaDokumen,
-      levelDokumen,
-      approved: byRole.approved,
-      checked:  byRole.checked,
-      prepared: byRole.prepared,
-      appUrl,
-    });
-
-    // 2. Baca file aktif saat ini dari disk, ganti HANYA halaman pertama secara in-place.
-    // Sesuai permintaan update: halaman terakhir TIDAK perlu penambahan template halaman.
     const relativePath = activeFile.file_path.startsWith('/')
       ? activeFile.file_path.slice(1)
       : activeFile.file_path;
     const originalAbsolutePath = path.join(process.cwd(), 'public', relativePath);
     const originalBytes = await readFile(originalAbsolutePath);
 
-    const mergedBytes = await assembleFinalDocument(
-      originalBytes,
-      newFirstPageBytes,
-      hadLastPageTemplate
-    );
+    let mergedBytes: Uint8Array;
+    let isCustomApproval = false;
+
+    if (
+      approvalMode === 'custom' &&
+      customBarcodeConfig &&
+      Array.isArray(customBarcodeConfig.slots) &&
+      customBarcodeConfig.slots.length > 0
+    ) {
+      // ── MODE APPROVAL KHUSUS ───────────────────────────────────────────────
+      // TIDAK membuat template cover halaman 1 — template asli dari admin tetap utuh!
+      // Setiap slot barcode yang diatur admin dipetakan ke 1 approver yang sudah ACC,
+      // lalu QR verifikasi digenerate & ditempel persis pada posisi & ukuran kotak tersebut.
+      isCustomApproval = true;
+      const usedActionIndices = new Set<number>();
+      const stampedItems: StampedBarcodeInput[] = [];
+
+      // Indeks urutan per role pada allAccActions untuk fallback matching
+      const actionsByRole: Record<'prepared' | 'checked' | 'approved', Array<{ idx: number; action: AccActionWithMeta }>> = {
+        prepared: [],
+        checked: [],
+        approved: [],
+      };
+      allAccActions.forEach((act, idx) => {
+        actionsByRole[act.role].push({ idx, action: act });
+      });
+
+      for (const slot of customBarcodeConfig.slots) {
+        const slotEmail = (slot.email || '').trim().toLowerCase();
+        let matchedIdx = -1;
+
+        // 1. Cocokkan berdasarkan approverId
+        if (slot.approverId) {
+          matchedIdx = allAccActions.findIndex(
+            (a, idx) => !usedActionIndices.has(idx) && a.role === slot.role && a.approverId === slot.approverId
+          );
+        }
+
+        // 2. Cocokkan berdasarkan role + email
+        if (matchedIdx === -1 && slotEmail) {
+          matchedIdx = allAccActions.findIndex(
+            (a, idx) =>
+              !usedActionIndices.has(idx) &&
+              a.role === slot.role &&
+              (a.email || '').trim().toLowerCase() === slotEmail
+          );
+        }
+
+        // 3. Fallback berdasarkan urutan approverIndex dalam role yang sama
+        if (matchedIdx === -1) {
+          const roleList = actionsByRole[slot.role] || [];
+          const candidate = roleList[slot.approverIndex];
+          if (candidate && !usedActionIndices.has(candidate.idx)) {
+            matchedIdx = candidate.idx;
+          } else {
+            const firstUnused = roleList.find(c => !usedActionIndices.has(c.idx));
+            if (firstUnused) matchedIdx = firstUnused.idx;
+          }
+        }
+
+        if (matchedIdx === -1) continue;
+        usedActionIndices.add(matchedIdx);
+
+        const matchedAction = allAccActions[matchedIdx];
+        const verifyUrl = `${appUrl}/review-prosedur/verify/${matchedAction.verificationCode}`;
+
+        stampedItems.push({
+          pageNumber: slot.pageNumber,
+          xRatio: slot.xRatio,
+          yRatio: slot.yRatio,
+          widthRatio: slot.widthRatio,
+          heightRatio: slot.heightRatio,
+          qrContent: verifyUrl,
+        });
+      }
+
+      mergedBytes = await stampCustomBarcodesOnPdf(originalBytes, stampedItems);
+    } else {
+      // ── MODE APPROVAL BIASA (Tidak ada perubahan) ──────────────────────────
+      // 1. Generate halaman 1 baru (Cover approval Prepared/Checked/Approved)
+      const newFirstPageBytes = await generateFirstPage({
+        nomorDokumen,
+        namaDokumen,
+        levelDokumen,
+        approved: byRole.approved,
+        checked:  byRole.checked,
+        prepared: byRole.prepared,
+        appUrl,
+      });
+
+      // 2. Ganti HANYA halaman pertama secara in-place.
+      mergedBytes = await assembleFinalDocument(
+        originalBytes,
+        newFirstPageBytes,
+        hadLastPageTemplate
+      );
+    }
 
     // 4. Simpan sebagai versi baru (mengikuti pola versioning upload manual)
     const versionResult = await client.query(
@@ -320,7 +430,9 @@ export async function finalizeApprovalCycle(
     await logActivity({
       username: 'system',
       activityType: 'upload',
-      activityDescription: `Halaman 1 (cover approval) dokumen ${namaDokumen} otomatis diperbarui dengan hasil approval (Prepared/Checked/Approved) — versi ${nextVersion}`,
+      activityDescription: isCustomApproval
+        ? `Barcode approval khusus (Prepared/Checked/Approved) otomatis digenerate sesuai posisi custom admin pada dokumen ${namaDokumen} — versi ${nextVersion}`
+        : `Halaman 1 (cover approval) dokumen ${namaDokumen} otomatis diperbarui dengan hasil approval (Prepared/Checked/Approved) — versi ${nextVersion}`,
       targetType: 'file',
       targetId: nomorDokumen,
     });

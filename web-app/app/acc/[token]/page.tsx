@@ -267,9 +267,12 @@ function AccPageContent() {
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [rejectReason,   setRejectReason]   = useState('');
   const [submittingAction, setSubmittingAction] = useState<'approve' | 'reject' | null>(null);
+  const [closingStatus, setClosingStatus] = useState<'idle' | 'closing' | 'blocked'>('idle');
 
-  // Fitur Bandingkan Dokumen (versi lama vs baru)
-  const [versions, setVersions] = useState<Array<{ id: number; fileName: string; filePath: string; version: number; uploadedAt: string; isActive: boolean }>>([]);
+  // Fitur Bandingkan Dokumen (versi lama yang sudah approved vs baru)
+  type FileVersionItem = { id: number; fileName: string; filePath: string; version: number; uploadedAt: string; isActive: boolean };
+  const [versions, setVersions] = useState<FileVersionItem[]>([]);
+  const [previousApprovedFile, setPreviousApprovedFile] = useState<FileVersionItem | null>(null);
   const [viewing,  setViewing]  = useState<'current' | 'previous'>('current');
 
   // Mobile Tab Switcher: 'pdf' (Lihat PDF) atau 'approval' (Form ACC)
@@ -332,9 +335,19 @@ function AccPageContent() {
     let cancelled = false;
 
     fetch(`/review-prosedur/api/files/list?nomorDokumen=${encodeURIComponent(info.nomorDokumen)}`)
-      .then(res => res.ok ? res.json() : { files: [] })
-      .then(data => { if (!cancelled) setVersions(data.files || []); })
-      .catch(() => { if (!cancelled) setVersions([]); });
+      .then(res => res.ok ? res.json() : { files: [], previousApprovedFile: null })
+      .then(data => {
+        if (!cancelled) {
+          setVersions(data.files || []);
+          setPreviousApprovedFile(data.previousApprovedFile || null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVersions([]);
+          setPreviousApprovedFile(null);
+        }
+      });
 
     return () => { cancelled = true; };
   }, [info?.nomorDokumen]);
@@ -376,6 +389,46 @@ function AccPageContent() {
         });
         setInfo(prev => prev ? { ...prev, accStatus: 'acc', accAt: new Date().toISOString() } : prev);
       }
+
+      // Beri tahu tab PIC Approval (jika terbuka) agar otomatis refresh daftar dokumen
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('review_prosedur_approval_sync');
+          ch.postMessage({ type: 'approval_completed', action, token, timestamp: Date.now() });
+          ch.close();
+        }
+        localStorage.setItem('review_prosedur_acc_done', String(Date.now()));
+      } catch {
+        // Abaikan jika browser membatasi storage/channel
+      }
+
+      // Otomatis tutup tab setelah konfirmasi singkat agar tidak menumpuk tab browser
+      setClosingStatus('closing');
+      setTimeout(() => {
+        try {
+          if (window.opener && !window.opener.closed) {
+            window.opener.focus();
+          }
+        } catch {
+          // Abaikan cross-origin opener error
+        }
+        window.close();
+
+        // Fallback jika tab masih belum tertutup (mis. dibuka dari aplikasi email eksternal)
+        setTimeout(() => {
+          try {
+            window.open('', '_self');
+            window.close();
+          } catch {
+            // Abaikan
+          }
+          setTimeout(() => {
+            if (!window.closed) {
+              setClosingStatus('blocked');
+            }
+          }, 250);
+        }, 250);
+      }, 900);
     } catch (err: any) {
       setSubmitError(err.message || 'Gagal memproses permintaan. Silakan coba lagi.');
     } finally {
@@ -397,7 +450,11 @@ function AccPageContent() {
 
   // File resolution untuk viewing
   const currentFile  = versions.find(v => v.isActive) ?? versions[0] ?? null;
-  const previousFile = versions.filter(v => v.id !== currentFile?.id).sort((a, b) => b.version - a.version)[0] ?? null;
+  // Dokumen Lama HANYA versi yang sudah selesai approval revisi sebelumnya (bukan draft yg ditolak)
+  const previousFile =
+    previousApprovedFile && previousApprovedFile.id !== currentFile?.id
+      ? previousApprovedFile
+      : null;
   const canCompare = info.cycleStatus !== 'completed' && !!currentFile && !!previousFile;
   const displayFilePath = canCompare && viewing === 'previous' && previousFile ? previousFile.filePath : (currentFile?.filePath || info.filePath);
   const displayFileId   = canCompare && viewing === 'previous' && previousFile ? previousFile.id : (currentFile?.id ?? 0);
@@ -914,6 +971,12 @@ function AccPageContent() {
                         &ldquo;{info.rejectReason}&rdquo;
                       </div>
                     )}
+                    {closingStatus === 'closing' && (
+                      <p className="text-[11px] font-semibold text-rose-700 flex items-center gap-1.5 pt-1">
+                        <span className="inline-block w-3 h-3 border-2 border-rose-500/30 border-t-rose-600 rounded-full animate-spin" />
+                        <span>Menutup tab ini secara otomatis...</span>
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2 animate-in fade-in">
@@ -928,6 +991,17 @@ function AccPageContent() {
                     </p>
                     {result.emailWarning && (
                       <p className="text-[11px] text-amber-700 mt-1">{result.emailWarning}</p>
+                    )}
+                    {closingStatus === 'closing' && (
+                      <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5 pt-1">
+                        <span className="inline-block w-3 h-3 border-2 border-emerald-500/30 border-t-emerald-600 rounded-full animate-spin" />
+                        <span>Menutup tab ini secara otomatis...</span>
+                      </p>
+                    )}
+                    {closingStatus === 'blocked' && (
+                      <p className="text-[11px] text-slate-600 pt-1">
+                        Browser mencegah penutupan tab otomatis. Silakan klik tombol tutup tab atau tekan <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono">Ctrl+W</kbd>.
+                      </p>
                     )}
                   </div>
                 )
@@ -985,6 +1059,22 @@ function AccPageContent() {
               {/* Tombol Cepat Menuju Halaman PIC Approval & Dashboard PIC */}
               {(result || cycleRejected || alreadyAcc) && (
                 <div className="pt-2 space-y-2 animate-in fade-in">
+                  {result && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.close();
+                        try {
+                          window.open('', '_self');
+                          window.close();
+                        } catch {}
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-2xl transition-all shadow-sm active:scale-[0.99] cursor-pointer"
+                    >
+                      <XCircle size={15} />
+                      <span>Tutup Tab Ini</span>
+                    </button>
+                  )}
                   <Link
                     href="/pic-approval"
                     className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold rounded-2xl transition-all shadow-md shadow-indigo-500/20 active:scale-[0.99]"

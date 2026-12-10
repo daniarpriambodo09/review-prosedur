@@ -1,7 +1,7 @@
 // components/approval/ApprovalStartCycleConfirmModal.tsx
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Play,
   X,
@@ -16,8 +16,12 @@ import {
   Clock,
   Sparkles,
   ArrowRight,
+  QrCode,
+  FileCheck2,
+  Lock,
 } from 'lucide-react';
 import { ApprovalDocumentItem } from './ApprovalTable';
+import type { ApprovalMode } from '@/lib/pdfCustomBarcode';
 
 interface ApprovalStartCycleConfirmModalProps {
   isOpen: boolean;
@@ -25,6 +29,8 @@ interface ApprovalStartCycleConfirmModalProps {
   document: ApprovalDocumentItem | null;
   onConfirmSuccess: () => void;
   onOpenEdit: (doc: ApprovalDocumentItem) => void;
+  onOpenCustomBarcode?: (doc: ApprovalDocumentItem) => void;
+  onModeChanged?: (doc: ApprovalDocumentItem, mode: ApprovalMode) => void;
 }
 
 export default function ApprovalStartCycleConfirmModal({
@@ -33,10 +39,22 @@ export default function ApprovalStartCycleConfirmModal({
   document: doc,
   onConfirmSuccess,
   onOpenEdit,
+  onOpenCustomBarcode,
+  onModeChanged,
 }: ApprovalStartCycleConfirmModalProps) {
   const [loading, setLoading] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const [selectedMode, setSelectedMode] = useState<ApprovalMode>('normal');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && doc) {
+      setSelectedMode(doc.approvalMode === 'custom' ? 'custom' : 'normal');
+      setErrorMsg(null);
+      setSuccessMsg(null);
+    }
+  }, [isOpen, doc]);
 
   if (!isOpen || !doc) return null;
 
@@ -44,8 +62,41 @@ export default function ApprovalStartCycleConfirmModal({
   const checkedApprovers = doc.stages?.checked?.approvers || [];
   const approvedApprovers = doc.stages?.approved?.approvers || [];
 
+  const isCustom = selectedMode === 'custom';
+  const hasFile = Boolean(doc.filePath || doc.cleanFilePath);
+  const isBarcodeReady = Boolean(doc.customBarcodeStatus?.valid);
+  const canStartNow =
+    preparedApprovers.length > 0 && (!isCustom || (hasFile && isBarcodeReady));
+
+  const handleModeSwitch = async (mode: ApprovalMode) => {
+    if (mode === selectedMode || loading || switchingMode) return;
+    setSelectedMode(mode);
+    setErrorMsg(null);
+    try {
+      setSwitchingMode(true);
+      await fetch('/review-prosedur/api/approval-dokumen/custom-barcode', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nomorDokumen: doc.nomorDokumen, approvalMode: mode }),
+      });
+      onModeChanged?.(doc, mode);
+    } catch (err) {
+      console.error('Error switching mode:', err);
+    } finally {
+      setSwitchingMode(false);
+    }
+  };
+
   const handleStartApproval = async () => {
     if (!doc.nomorDokumen) return;
+
+    if (isCustom && !isBarcodeReady) {
+      setErrorMsg(
+        doc.customBarcodeStatus?.reason ||
+          'Posisi barcode belum diatur dan dikonfirmasi. Silakan klik "Atur Posisi Barcode" terlebih dahulu.'
+      );
+      return;
+    }
 
     try {
       setLoading(true);
@@ -54,7 +105,10 @@ export default function ApprovalStartCycleConfirmModal({
       const response = await fetch('/review-prosedur/api/approval-dokumen', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nomorDokumen: doc.nomorDokumen }),
+        body: JSON.stringify({
+          nomorDokumen: doc.nomorDokumen,
+          approvalMode: selectedMode,
+        }),
       });
 
       const result = await response.json();
@@ -64,7 +118,7 @@ export default function ApprovalStartCycleConfirmModal({
       }
 
       setSuccessMsg(
-        `Alur approval untuk ${doc.nomorDokumen} berhasil dimulai! Notifikasi email telah dikirimkan ke PIC Prepared.`
+        `Alur ${isCustom ? 'Approval Khusus' : 'Approval Biasa'} untuk ${doc.nomorDokumen} berhasil dimulai! Notifikasi email telah dikirimkan ke PIC Prepared.`
       );
 
       setTimeout(() => {
@@ -165,6 +219,117 @@ export default function ApprovalStartCycleConfirmModal({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Section 1.5: Pilihan Jenis Approval (Approval Biasa vs Approval Khusus) */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Sparkles size={13} className="text-blue-600" />
+              <span>Jenis Alur Approval</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('normal')}
+                disabled={loading || switchingMode}
+                className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                  selectedMode === 'normal'
+                    ? 'border-blue-600 bg-blue-50/70 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <FileCheck2 size={14} className={selectedMode === 'normal' ? 'text-blue-600' : 'text-slate-400'} />
+                    Approval Biasa
+                  </span>
+                  {selectedMode === 'normal' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white">Dipilih</span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  Alur standar: sistem otomatis membuat template halaman awal beserta tabel barcode approval.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('custom')}
+                disabled={loading || switchingMode}
+                className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                  selectedMode === 'custom'
+                    ? 'border-violet-600 bg-violet-50/70 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <QrCode size={14} className={selectedMode === 'custom' ? 'text-violet-600' : 'text-slate-400'} />
+                    Approval Khusus
+                  </span>
+                  {selectedMode === 'custom' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-600 text-white">Dipilih</span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  Tanpa template halaman awal sistem. Barcode digenerate persis sesuai kotak posisi yang diatur admin.
+                </p>
+              </button>
+            </div>
+
+            {/* Status Validasi Posisi Barcode untuk Approval Khusus */}
+            {isCustom && (
+              <div
+                className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 ${
+                  hasFile && isBarcodeReady
+                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50/90 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {hasFile && isBarcodeReady ? (
+                    <CheckCircle2 size={16} className="text-emerald-600 flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <Lock size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold">
+                      {!hasFile
+                        ? 'File PDF Dokumen Belum Tersedia'
+                        : isBarcodeReady
+                        ? `Posisi Barcode Terkonfirmasi (${doc.customBarcodeStatus?.placedCount || 0} barcode)`
+                        : 'Posisi Barcode Belum Diatur / Dikonfirmasi'}
+                    </p>
+                    <p className="text-[11px] opacity-85 mt-0.5 leading-relaxed">
+                      {!hasFile
+                        ? 'Unggah file PDF dokumen terlebih dahulu sebelum mengatur posisi barcode.'
+                        : isBarcodeReady
+                        ? 'Semua approver sudah memiliki posisi barcode dan telah direview via barcode dummy. Siap memulai Approval Khusus.'
+                        : doc.customBarcodeStatus?.reason ||
+                          'Anda wajib mengatur posisi & ukuran barcode untuk setiap approver serta mengonfirmasi review barcode dummy sebelum memulai approval.'}
+                    </p>
+                  </div>
+                </div>
+
+                {hasFile && onOpenCustomBarcode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCustomBarcode({ ...doc, approvalMode: 'custom' });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 transition-all active:scale-95 cursor-pointer ${
+                      isBarcodeReady
+                        ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-violet-600 hover:bg-violet-700 text-white shadow-sm shadow-violet-500/25'
+                    }`}
+                  >
+                    <QrCode size={13} />
+                    <span>{isBarcodeReady ? 'Ubah Barcode' : 'Atur Posisi Barcode'}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Section 2: Daftar Detail Approver per Tahap */}
@@ -344,8 +509,13 @@ export default function ApprovalStartCycleConfirmModal({
             <button
               type="button"
               onClick={handleStartApproval}
-              disabled={loading || preparedApprovers.length === 0}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/25 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={loading || switchingMode || !canStartNow}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/25 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              title={
+                isCustom && !isBarcodeReady
+                  ? 'Atur dan konfirmasi posisi barcode terlebih dahulu'
+                  : 'Mulai alur approval sekarang'
+              }
             >
               {loading ? (
                 <>
@@ -354,8 +524,8 @@ export default function ApprovalStartCycleConfirmModal({
                 </>
               ) : (
                 <>
-                  <Play size={14} className="fill-current ml-0.5" />
-                  <span>Mulai Approval Sekarang</span>
+                  {isCustom && !isBarcodeReady ? <Lock size={14} /> : <Play size={14} className="fill-current ml-0.5" />}
+                  <span>Mulai {isCustom ? 'Approval Khusus' : 'Approval Sekarang'}</span>
                 </>
               )}
             </button>

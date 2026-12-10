@@ -97,8 +97,8 @@ export default function DocumentModal({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const blobRef = useRef<string | null>(null);
 
-  // 🆕 State untuk fitur Bandingkan Dokumen (versi lama vs baru)
-  const [versions, setVersions] = useState<FileInfo[]>([]);
+  // 🆕 State untuk fitur Bandingkan Dokumen (versi lama yang sudah approved vs baru)
+  const [previousApprovedFile, setPreviousApprovedFile] = useState<FileInfo | null>(null);
   const [viewing, setViewing] = useState<'current' | 'previous'>('current');
   const [localStatusOverride, setLocalStatusOverride] = useState<string | null>(null);
 
@@ -121,7 +121,7 @@ export default function DocumentModal({
     }
   }, [nomorDokumen]);
 
-  // 🆕 Fetch seluruh riwayat versi (untuk fitur Bandingkan Dokumen)
+  // 🆕 Fetch versi dokumen lama yang sudah selesai approval sebelumnya (untuk fitur Bandingkan Dokumen)
   const fetchVersions = useCallback(async () => {
     if (!nomorDokumen) return;
     try {
@@ -130,10 +130,10 @@ export default function DocumentModal({
       );
       if (!res.ok) return;
       const data = await res.json();
-      setVersions(data.files || []);
+      setPreviousApprovedFile(data.previousApprovedFile || null);
     } catch (err) {
       console.error('DocumentModal: gagal fetch riwayat versi', err);
-      setVersions([]);
+      setPreviousApprovedFile(null);
     }
   }, [nomorDokumen]);
 
@@ -184,10 +184,12 @@ export default function DocumentModal({
     };
   }, [isOpen, nomorDokumen, fetchFileInfo, fetchVersions, markSeenOnOpen, onReviewSeen]);
 
-  // 🆕 Hitung versi "sebelumnya" (versi tertinggi yang BUKAN versi aktif)
-  const previousVersion = versions
-    .filter(v => v.id !== fileInfo?.id)
-    .sort((a, b) => b.version - a.version)[0] ?? null;
+  // 🆕 Versi "Dokumen Lama" HANYA dokumen yang sudah selesai approval revisi sebelumnya
+  // (bukan draft upload sebelumnya yang ditolak pada approval dokumen baru/revisi)
+  const previousVersion =
+    previousApprovedFile && previousApprovedFile.id !== fileInfo?.id
+      ? previousApprovedFile
+      : null;
 
   const effectiveStatus = localStatusOverride ?? documentStatus;
   const canCompare = isInRevisionWorkflow(effectiveStatus) && !!fileInfo && !!previousVersion;

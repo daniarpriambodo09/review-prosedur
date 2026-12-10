@@ -22,6 +22,11 @@ import {
 import { getActiveSmtpSettings, sendMail } from '@/lib/mailer';
 import { buildAccEmailHtml, buildAccEmailText } from '@/lib/approvalEmailTemplate';
 import { ensurePicUserExists } from '@/lib/picUserHelper';
+import {
+  validateCustomBarcodeConfig,
+  type ApprovalMode,
+  type CustomBarcodeConfig,
+} from '@/lib/pdfCustomBarcode';
 
 export const dynamic = 'force-dynamic';
 
@@ -105,7 +110,9 @@ export async function GET(request: NextRequest) {
           c.status AS cycle_status,
           c.started_at,
           c.completed_at,
-          c.final_file_id
+          c.final_file_id,
+          COALESCE(c.approval_mode, 'normal') AS cycle_approval_mode,
+          c.custom_barcode_positions AS cycle_barcode_positions
         FROM procedure_approval_cycles c
         ORDER BY c.nomor_dokumen, c.id DESC
       ),
@@ -164,6 +171,16 @@ export async function GET(request: NextRequest) {
             ELSE COALESCE(pd.is_date_stamped, FALSE)
           END AS is_date_stamped,
           pd.date_stamp_meta,
+          CASE
+            WHEN lc.cycle_status = 'in_progress' OR (lc.cycle_status = 'completed' AND pd.status = 'Relevan')
+              THEN COALESCE(lc.cycle_approval_mode, pd.approval_mode, 'normal')
+            ELSE COALESCE(pd.approval_mode, 'normal')
+          END AS approval_mode,
+          CASE
+            WHEN lc.cycle_status = 'in_progress' OR (lc.cycle_status = 'completed' AND pd.status = 'Relevan')
+              THEN COALESCE(lc.cycle_barcode_positions, pd.custom_barcode_positions)
+            ELSE pd.custom_barcode_positions
+          END AS custom_barcode_positions,
           COALESCE(ff.file_path, clean_f.file_path, af.file_path) AS clean_file_path,
           af.file_name,
           af.file_path
@@ -525,6 +542,23 @@ export async function GET(request: NextRequest) {
         };
       }
 
+      const approvalMode: ApprovalMode = row.approval_mode === 'custom' ? 'custom' : 'normal';
+      const customBarcodePositions: CustomBarcodeConfig | null = row.custom_barcode_positions || null;
+
+      // Hitung status kelengkapan posisi barcode untuk Approval Khusus
+      const allRegisteredForDoc = roles.flatMap(r =>
+        (approversByDocAndRole[`${row.nomor_dokumen}:${r}`] || []).map(pa => ({
+          id: pa.id,
+          role: r,
+          email: pa.email,
+          nama: pa.nama,
+        }))
+      );
+      const barcodeValidation = validateCustomBarcodeConfig(
+        customBarcodePositions,
+        allRegisteredForDoc
+      );
+
       return {
         cycleId: row.cycle_id,
         nomorDokumen: row.nomor_dokumen,
@@ -544,6 +578,16 @@ export async function GET(request: NextRequest) {
           : (row.tanggal_selesai_approval || row.completed_at || null),
         isDateStamped: Boolean(row.is_date_stamped),
         dateStampMeta: row.date_stamp_meta || null,
+        approvalMode,
+        customBarcodePositions,
+        customBarcodeStatus: {
+          valid: barcodeValidation.valid,
+          confirmed: Boolean(customBarcodePositions?.confirmed),
+          placedCount: Array.isArray(customBarcodePositions?.slots) ? customBarcodePositions.slots.length : 0,
+          totalApprovers: allRegisteredForDoc.length,
+          missingCount: barcodeValidation.missingCount,
+          reason: barcodeValidation.reason || null,
+        },
         cleanFilePath: row.clean_file_path || row.file_path || null,
         fileName: row.file_name,
         filePath: row.file_path,
@@ -695,7 +739,7 @@ export async function PATCH(request: NextRequest) {
   const client = await pool.connect();
   try {
     const body = await request.json();
-    const { nomorDokumen, namaDokumen, approvers, startCycle } = body;
+    const { nomorDokumen, namaDokumen, approvers, startCycle, approvalMode } = body;
 
     if (!nomorDokumen || typeof nomorDokumen !== 'string') {
       return NextResponse.json({ error: 'Nomor dokumen wajib diisi.' }, { status: 400 });
@@ -706,13 +750,16 @@ export async function PATCH(request: NextRequest) {
 
     await client.query('BEGIN');
 
-    // 1. Update nama dokumen di procedure_documents
+    // 1. Update nama dokumen (dan mode approval jika dikirim & belum in_progress) di procedure_documents
+    const validMode = approvalMode === 'custom' || approvalMode === 'normal' ? approvalMode : null;
     const updateDoc = await client.query(
       `UPDATE procedure_documents
-       SET nama_dokumen = $1, updated_at = CURRENT_TIMESTAMP
-       WHERE nomor_dokumen = $2
-       RETURNING nomor_dokumen`,
-      [namaDokumen.trim(), nomorDokumen]
+       SET nama_dokumen = $1,
+           approval_mode = COALESCE($2, approval_mode),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE nomor_dokumen = $3
+       RETURNING nomor_dokumen, approval_mode, custom_barcode_positions`,
+      [namaDokumen.trim(), validMode, nomorDokumen]
     );
 
     if (updateDoc.rows.length === 0) {
@@ -919,6 +966,27 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    // Jika dokumen menggunakan Approval Khusus dan approver berubah, cek ulang validitas barcode.
+    // Jika masih ada approver yang belum punya slot barcode, set confirmed = false agar admin melengkapi dulu.
+    const effectiveMode: ApprovalMode = updateDoc.rows[0]?.approval_mode === 'custom' ? 'custom' : 'normal';
+    const existingBarcodeCfg: CustomBarcodeConfig | null = updateDoc.rows[0]?.custom_barcode_positions || null;
+    if (effectiveMode === 'custom' && existingBarcodeCfg && !activeCycle) {
+      const updatedApproversRes = await client.query(
+        `SELECT id, role, nama, email FROM procedure_approvers
+         WHERE nomor_dokumen = $1
+         ORDER BY role, grup, urutan, id`,
+        [nomorDokumen]
+      );
+      const recheck = validateCustomBarcodeConfig(existingBarcodeCfg, updatedApproversRes.rows);
+      if (!recheck.valid && existingBarcodeCfg.confirmed) {
+        const resetCfg: CustomBarcodeConfig = { ...existingBarcodeCfg, confirmed: false, confirmedAt: null };
+        await client.query(
+          `UPDATE procedure_documents SET custom_barcode_positions = $1 WHERE nomor_dokumen = $2`,
+          [JSON.stringify(resetCfg), nomorDokumen]
+        );
+      }
+    }
+
     // 3. Cek apakah dokumen ini berstatus 'Menunggu Setting Approver' atau belum memiliki siklus approval aktif.
     // Jika semua 3 approver (Prepared, Checked, Approved) sudah diisi, langsung masukkan ke tahap approval (Prepared)!
     const currentDocStatusRes = await client.query(
@@ -951,6 +1019,17 @@ export async function PATCH(request: NextRequest) {
         if (cycleResult.started) {
           startedApproval = true;
           pendingActions = cycleResult.actions;
+        } else if (cycleResult.reason === 'custom_barcode_not_configured') {
+          await client.query('ROLLBACK');
+          return NextResponse.json(
+            {
+              error:
+                cycleResult.message ||
+                'Posisi barcode belum diatur & dikonfirmasi untuk Approval Khusus. Silakan simpan approver terlebih dahulu lalu atur posisi barcode.',
+              code: 'CUSTOM_BARCODE_REQUIRED',
+            },
+            { status: 400 }
+          );
         }
       }
     }
@@ -1075,13 +1154,21 @@ export async function POST(request: NextRequest) {
   const client = await pool.connect();
   try {
     const body = await request.json();
-    const { nomorDokumen } = body;
+    const { nomorDokumen, approvalMode } = body;
 
     if (!nomorDokumen) {
       return NextResponse.json({ error: 'Nomor dokumen wajib dipilih.' }, { status: 400 });
     }
 
     await client.query('BEGIN');
+
+    // Jika approvalMode dikirim eksplisit saat start, simpan dulu ke procedure_documents
+    if (approvalMode === 'normal' || approvalMode === 'custom') {
+      await client.query(
+        `UPDATE procedure_documents SET approval_mode = $1, updated_at = CURRENT_TIMESTAMP WHERE nomor_dokumen = $2`,
+        [approvalMode, nomorDokumen]
+      );
+    }
 
     // Cek apakah dokumen sedang dalam proses approval aktif
     const activeCheck = await client.query(
@@ -1106,11 +1193,22 @@ export async function POST(request: NextRequest) {
     );
     const fileId = fileRes.rows[0]?.id ?? null;
 
-    // Mulai siklus approval
+    // Mulai siklus approval (otomatis memeriksa posisi barcode jika mode Approval Khusus)
     const cycleResult = await startApprovalCycle(client, nomorDokumen, fileId);
 
     if (!cycleResult.started) {
       await client.query('ROLLBACK');
+      if (cycleResult.reason === 'custom_barcode_not_configured') {
+        return NextResponse.json(
+          {
+            error:
+              cycleResult.message ||
+              'Posisi barcode approver belum diatur dan dikonfirmasi. Silakan atur posisi barcode terlebih dahulu sebelum memulai Approval Khusus.',
+            code: 'CUSTOM_BARCODE_REQUIRED',
+          },
+          { status: 400 }
+        );
+      }
       return NextResponse.json(
         { error: 'Dokumen belum memiliki approver Prepared terdaftar. Silakan lengkapi approver terlebih dahulu via Edit.' },
         { status: 400 }

@@ -206,7 +206,8 @@ export default function ApprovalUploadModal({
     selectedDoc?.status === 'Ditolak' ||
     (typeof selectedDoc?.status === 'string' && selectedDoc.status.startsWith('Menunggu ACC'));
 
-  // Eksekusi upload file dengan pilihan mulai approval sekarang vs nanti
+  // Eksekusi upload file -> selalu simpan dulu ke tab "Perlu Approval" agar admin
+  // dapat memilih opsi Approval Biasa atau Approval Khusus & mengatur approver/barcode.
   const executeUpload = async (startNow: boolean) => {
     if (!selectedDoc) {
       setErrorMsg('Silakan pilih dokumen terlebih dahulu.');
@@ -218,17 +219,6 @@ export default function ApprovalUploadModal({
       return;
     }
 
-    if (startNow) {
-      const preparedCount = approvers?.prepared?.length || 0;
-      if (preparedCount === 0) {
-        setErrorMsg(
-          'Dokumen ini belum memiliki approver Prepared terdaftar. Silakan atur approver dokumen terlebih dahulu atau pilih opsi "Nanti Saja" agar dokumen masuk ke daftar "Perlu Approval".'
-        );
-        setShowConfirmModal(false);
-        return;
-      }
-    }
-
     try {
       setUploading(true);
       setErrorMsg(null);
@@ -238,6 +228,7 @@ export default function ApprovalUploadModal({
       formData.append('nomorDokumen', selectedDoc.nomor_dokumen);
       formData.append('uploadedBy', user?.username || 'admin');
       formData.append('startApproval', startNow ? 'true' : 'false');
+      formData.append('saveToPendingApproval', startNow ? 'false' : 'true');
 
       const response = await fetch('/review-prosedur/api/files/upload', {
         method: 'POST',
@@ -258,15 +249,15 @@ export default function ApprovalUploadModal({
         );
       } else {
         setSuccessMsg(
-          'Dokumen revisi berhasil diunggah dan disimpan ke daftar "Perlu Approval". Anda dapat mengatur approver dan memulai alur persetujuan kapan saja.'
+          'Dokumen berhasil diunggah dan disimpan ke tab "Perlu Approval". Silakan pilih opsi Approval Biasa atau Approval Khusus pada daftar tersebut.'
         );
       }
 
-      // Notifikasi ke parent dengan target tab & tutup setelah 1.5 detik
+      // Notifikasi ke parent dengan target tab & tutup setelah 1.3 detik
       setTimeout(() => {
         onUploaded(startNow ? 'in_progress' : 'setting_approver');
         onClose();
-      }, 1500);
+      }, 1300);
     } catch (err: any) {
       console.error('Error saat upload dokumen approval:', err);
       setErrorMsg(err.message || 'Terjadi kesalahan saat mengunggah dokumen.');
@@ -275,7 +266,7 @@ export default function ApprovalUploadModal({
     }
   };
 
-  // Submit Upload & Mulai Alur Approval
+  // Submit Upload -> simpan ke tab "Perlu Approval" untuk memilih Approval Biasa / Khusus
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDoc) {
@@ -288,23 +279,7 @@ export default function ApprovalUploadModal({
       return;
     }
 
-    // Jika dokumen berstatus revisi atau ditolak, tampilkan pop-up card konfirmasi
-    if (isRevisiDoc) {
-      setErrorMsg(null);
-      setShowConfirmModal(true);
-      return;
-    }
-
-    // Untuk dokumen selain revisi (normal), cek ketersediaan approver prepared
-    const preparedCount = approvers?.prepared?.length || 0;
-    if (preparedCount === 0) {
-      setErrorMsg(
-        'Dokumen ini belum memiliki approver Prepared terdaftar. Silakan atur approver dokumen terlebih dahulu sebelum memulai alur approval.'
-      );
-      return;
-    }
-
-    await executeUpload(true);
+    await executeUpload(false);
   };
 
   if (!isOpen) return null;
@@ -616,19 +591,12 @@ export default function ApprovalUploadModal({
           </div>
 
           {/* Info Banner Alur */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 flex items-start gap-2.5">
-            <ShieldCheck size={16} className="text-blue-600 mt-0.5 flex-shrink-0" />
+          <div className="p-3.5 rounded-xl bg-sky-50/80 border border-sky-200/80 text-xs text-sky-900 flex items-start gap-2.5">
+            <ShieldCheck size={16} className="text-sky-600 mt-0.5 flex-shrink-0" />
             <div className="flex-1 leading-relaxed">
-              {isRevisiDoc ? (
-                <span>
-                  Dokumen ini berstatus <strong>{selectedDoc?.status}</strong>. Saat mengklik tombol upload, Anda dapat memilih apakah ingin <strong>langsung memulai alur approval sekarang</strong> atau <strong>nanti saja</strong> (dokumen akan disimpan ke tab <strong>Perlu Approval</strong>).
-                </span>
-              ) : (
-                <span>
-                  Setelah dokumen diunggah, dokumen akan otomatis berstatus <strong>Menunggu ACC Prepared</strong>.
-                  Sistem akan mengirimkan email notifikasi approval ke approver Prepared secara otomatis.
-                </span>
-              )}
+              <span>
+                Setelah diunggah, dokumen akan disimpan terlebih dahulu ke tab <strong>&quot;Perlu Approval&quot;</strong>. Dari sana Anda dapat memilih jenis <strong>Approval Biasa</strong> (template halaman awal otomatis) atau <strong>Approval Khusus</strong> (template dari admin dengan pengaturan posisi barcode drag &amp; resize) sebelum memulai proses approval.
+              </span>
             </div>
           </div>
         </form>
@@ -647,25 +615,18 @@ export default function ApprovalUploadModal({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={
-              uploading ||
-              !selectedDoc ||
-              !selectedFile ||
-              (!isRevisiDoc && (approvers?.prepared?.length || 0) === 0)
-            }
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-md shadow-blue-500/25 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={uploading || !selectedDoc || !selectedFile}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-md shadow-blue-500/25 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {uploading ? (
               <>
                 <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                <span>Memproses Dokumen...</span>
+                <span>Mengunggah Dokumen...</span>
               </>
             ) : (
               <>
                 <Upload size={14} />
-                <span>
-                  {isRevisiDoc ? 'Upload Dokumen Revisi' : 'Upload & Mulai Approval'}
-                </span>
+                <span>Upload ke Perlu Approval</span>
               </>
             )}
           </button>

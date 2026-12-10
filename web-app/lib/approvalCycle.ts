@@ -12,6 +12,11 @@
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { ensurePicUserExists } from './picUserHelper';
+import {
+  validateCustomBarcodeConfig,
+  type ApprovalMode,
+  type CustomBarcodeConfig,
+} from './pdfCustomBarcode';
 
 export type ApprovalRole = 'prepared' | 'checked' | 'approved';
 
@@ -104,19 +109,17 @@ async function insertStageActions(
 
 export type StartCycleResult =
   | { started: true; cycleId: number; actions: PendingAction[] }
-  | { started: false; reason: 'no_prepared_approvers' };
+  | { started: false; reason: 'no_prepared_approvers' | 'custom_barcode_not_configured'; message?: string };
 
 /**
  * Mulai siklus approval baru untuk sebuah dokumen. Dipanggil dari upload
- * route SETELAH status dokumen di-cek 'Revisi' (pengecekan dilakukan oleh
- * caller). Fungsi ini HANYA menulis ke database (insert cycle + actions,
- * update status dokumen) — pengiriman email dilakukan oleh caller di luar
- * transaksi DB, menggunakan `actions` yang dikembalikan.
+ * route atau approval-dokumen route. Fungsi ini HANYA menulis ke database
+ * (insert cycle + actions, update status dokumen) — pengiriman email dilakukan
+ * oleh caller di luar transaksi DB, menggunakan `actions` yang dikembalikan.
  *
- * Jika tidak ada approver 'prepared' terdaftar untuk dokumen ini, cycle
- * TIDAK dimulai (`started: false`) — caller sebaiknya fallback ke perilaku
- * lama (langsung set status 'Relevan'), supaya dokumen tidak "macet"
- * menunggu approval yang tidak akan pernah datang.
+ * Untuk mode Approval Khusus (`approval_mode = 'custom'`), sistem wajib memeriksa
+ * apakah posisi barcode sudah diatur & dikonfirmasi untuk seluruh approver.
+ * Jika belum, siklus TIDAK dimulai (`reason: 'custom_barcode_not_configured'`).
  */
 export async function startApprovalCycle(
   client: PoolClient,
@@ -129,6 +132,37 @@ export async function startApprovalCycle(
     return { started: false, reason: 'no_prepared_approvers' };
   }
 
+  // Ambil mode approval & konfigurasi posisi barcode (jika Approval Khusus)
+  const docModeRes = await client.query(
+    `SELECT COALESCE(approval_mode, 'normal') AS approval_mode, custom_barcode_positions
+     FROM procedure_documents
+     WHERE nomor_dokumen = $1`,
+    [nomorDokumen]
+  );
+  const approvalMode: ApprovalMode =
+    docModeRes.rows[0]?.approval_mode === 'custom' ? 'custom' : 'normal';
+  const customBarcodePositions: CustomBarcodeConfig | null =
+    docModeRes.rows[0]?.custom_barcode_positions || null;
+
+  if (approvalMode === 'custom') {
+    const allApproversRes = await client.query(
+      `SELECT id, role, nama, email FROM procedure_approvers
+       WHERE nomor_dokumen = $1
+       ORDER BY role, grup, urutan, id`,
+      [nomorDokumen]
+    );
+    const validation = validateCustomBarcodeConfig(customBarcodePositions, allApproversRes.rows);
+    if (!validation.valid) {
+      return {
+        started: false,
+        reason: 'custom_barcode_not_configured',
+        message:
+          validation.reason ||
+          'Posisi barcode belum diatur dan dikonfirmasi. Silakan atur posisi barcode terlebih dahulu.',
+      };
+    }
+  }
+
   // Batalkan siklus aktif sebelumnya jika ada, agar tidak ada siklus tumpang-tindih/orphan
   await client.query(
     `UPDATE procedure_approval_cycles
@@ -139,10 +173,17 @@ export async function startApprovalCycle(
 
   const cycleResult = await client.query(
     `INSERT INTO procedure_approval_cycles
-       (nomor_dokumen, triggered_by_file_id, current_stage, status)
-     VALUES ($1, $2, 'prepared', 'in_progress')
+       (nomor_dokumen, triggered_by_file_id, current_stage, status, approval_mode, custom_barcode_positions)
+     VALUES ($1, $2, 'prepared', 'in_progress', $3, $4)
      RETURNING id`,
-    [nomorDokumen, triggeredByFileId]
+    [
+      nomorDokumen,
+      triggeredByFileId,
+      approvalMode,
+      approvalMode === 'custom' && customBarcodePositions
+        ? JSON.stringify(customBarcodePositions)
+        : null,
+    ]
   );
   const cycleId = cycleResult.rows[0].id;
 

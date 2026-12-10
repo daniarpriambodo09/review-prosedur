@@ -185,7 +185,9 @@ export async function POST(request: NextRequest) {
     let pendingEmailActions: PendingAction[] = [];
 
     const startApprovalParam = formData.get('startApproval');
+    const saveToPendingParam = formData.get('saveToPendingApproval');
     const isApprovalRequested = startApprovalParam === 'true';
+    const isSaveToPendingRequested = saveToPendingParam === 'true';
     const isRevisiOrRejected =
       previousStatus === 'Revisi' ||
       previousStatus === 'Ditolak' ||
@@ -195,12 +197,31 @@ export async function POST(request: NextRequest) {
       previousStatus === 'Menunggu Setting Approver' ||
       previousStatus === 'Menunggu Approval';
 
+    // Jika dokumen memiliki posisi barcode custom yang sudah dikonfirmasi sebelumnya,
+    // reset flag confirmed ke false saat PDF baru diunggah agar admin memverifikasi ulang letak barcode.
+    await client.query(
+      `UPDATE procedure_documents
+       SET custom_barcode_positions = jsonb_set(custom_barcode_positions, '{confirmed}', 'false'::jsonb, true)
+       WHERE nomor_dokumen = $1
+         AND custom_barcode_positions IS NOT NULL`,
+      [nomorDokumen]
+    );
+
     if (isApprovalRequested) {
       // Admin memilih "Masuk Approval Sekarang"
       const cycleResult = await startApprovalCycle(client, nomorDokumen, uploadedFileId);
       if (cycleResult.started) {
         approvalCycleStarted = true;
         pendingEmailActions = cycleResult.actions;
+      } else if (cycleResult.reason === 'custom_barcode_not_configured') {
+        // Dokumen memakai Approval Khusus namun posisi barcode belum diatur/dikonfirmasi:
+        // Simpan ke tab "Perlu Approval" agar admin bisa atur posisi barcode terlebih dahulu.
+        await client.query(
+          `UPDATE procedure_documents
+           SET status = 'Menunggu Setting Approver', updated_at = CURRENT_TIMESTAMP
+           WHERE nomor_dokumen = $1`,
+          [nomorDokumen]
+        );
       }
 
       // Update request revisi aktif menjadi completed
@@ -210,9 +231,9 @@ export async function POST(request: NextRequest) {
          WHERE nomor_dokumen = $1 AND status = 'pending'`,
         [nomorDokumen]
       );
-    } else if (isRevisiOrRejected) {
-      // Admin memilih "Nanti Saja" pada dokumen revisi/ditolak:
+    } else if (isRevisiOrRejected || isSaveToPendingRequested) {
       // Simpan file dan masukkan dokumen ke daftar "Perlu Approval" ('Menunggu Setting Approver')
+      // agar admin dapat memilih Approval Biasa / Approval Khusus dan mengatur approver/barcode.
       await client.query(
         `UPDATE procedure_documents
          SET status = 'Menunggu Setting Approver', updated_at = CURRENT_TIMESTAMP

@@ -16,7 +16,10 @@ import {
   UserCheck,
   Play,
   Calendar,
+  QrCode,
+  Lock,
 } from 'lucide-react';
+import type { ApprovalMode, CustomBarcodeConfig } from '@/lib/pdfCustomBarcode';
 
 export interface ApproverDetail {
   id?: number | null;
@@ -90,6 +93,16 @@ export interface ApprovalDocumentItem {
     isEdit?: boolean;
     stampedAt?: string;
   } | null;
+  approvalMode?: ApprovalMode;
+  customBarcodePositions?: CustomBarcodeConfig | null;
+  customBarcodeStatus?: {
+    valid: boolean;
+    confirmed: boolean;
+    placedCount: number;
+    totalApprovers: number;
+    missingCount: number;
+    reason?: string | null;
+  };
   cleanFilePath?: string | null;
   fileName: string | null;
   filePath: string | null;
@@ -118,6 +131,8 @@ interface ApprovalTableProps {
   onOpenStartApproval: (doc: ApprovalDocumentItem) => void;
   onOpenStampDate?: (doc: ApprovalDocumentItem) => void;
   onOpenCancelApproval?: (doc: ApprovalDocumentItem) => void;
+  onOpenCustomBarcode?: (doc: ApprovalDocumentItem) => void;
+  onSwitchApprovalMode?: (doc: ApprovalDocumentItem, mode: ApprovalMode) => void;
 }
 
 export default function ApprovalTable({
@@ -130,6 +145,8 @@ export default function ApprovalTable({
   onOpenStartApproval,
   onOpenStampDate,
   onOpenCancelApproval,
+  onOpenCustomBarcode,
+  onSwitchApprovalMode,
 }: ApprovalTableProps) {
   if (loading) {
     return (
@@ -270,6 +287,59 @@ export default function ApprovalTable({
                             Owner: <span className="text-slate-600 font-medium">{doc.owner}</span>
                           </span>
                         )}
+
+                        {/* Pilihan / Badge Mode Approval: Approval Biasa vs Approval Khusus */}
+                        {!isCompleted &&
+                        (doc.documentStatus === 'Menunggu Setting Approver' ||
+                          doc.documentStatus === 'Menunggu Approval' ||
+                          doc.cycleStatus === 'setting_approver') &&
+                        onSwitchApprovalMode ? (
+                          <div
+                            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/90 text-[10px] font-bold ml-0.5"
+                            title="Pilih jenis alur approval untuk dokumen ini"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((doc.approvalMode || 'normal') !== 'normal') {
+                                  onSwitchApprovalMode(doc, 'normal');
+                                }
+                              }}
+                              className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                                (doc.approvalMode || 'normal') === 'normal'
+                                  ? 'bg-blue-600 text-white shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              Approval Biasa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((doc.approvalMode || 'normal') !== 'custom') {
+                                  onSwitchApprovalMode(doc, 'custom');
+                                }
+                              }}
+                              className={`px-2 py-0.5 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+                                doc.approvalMode === 'custom'
+                                  ? 'bg-violet-600 text-white shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              <QrCode size={10} />
+                              <span>Approval Khusus</span>
+                            </button>
+                          </div>
+                        ) : doc.approvalMode === 'custom' ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 font-bold text-[10px]">
+                            <QrCode size={10} />
+                            <span>Approval Khusus</span>
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50/70 text-blue-700 border border-blue-100 font-semibold text-[10px]">
+                            Approval Biasa
+                          </span>
+                        )}
                       </div>
                     </div>
                   </td>
@@ -313,26 +383,43 @@ export default function ApprovalTable({
                       )}
 
                       {/* Highlight Badge jika dokumen butuh approval */}
-                      {(doc.documentStatus === 'Menunggu Setting Approver' || doc.cycleStatus === 'setting_approver') && !isCompleted && (
+                      {(doc.documentStatus === 'Menunggu Setting Approver' || doc.documentStatus === 'Menunggu Approval' || doc.cycleStatus === 'setting_approver') && !isCompleted && (
                         (() => {
-                          const hasApprovers = (doc.stages?.prepared?.totalCount > 0);
+                          const hasApprovers =
+                            (doc.stages?.prepared?.totalCount > 0) &&
+                            (doc.stages?.checked?.totalCount > 0) &&
+                            (doc.stages?.approved?.totalCount > 0);
+                          const isCustom = doc.approvalMode === 'custom';
+                          const isBarcodeReady = Boolean(doc.customBarcodeStatus?.valid);
+
+                          if (!hasApprovers) {
+                            return (
+                              <div className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-bold shadow-2xs border bg-amber-50 border-amber-300 text-amber-900">
+                                <AlertCircle size={12} className="text-amber-600 flex-shrink-0" />
+                                <span className="truncate">Perlu Setting Approver</span>
+                              </div>
+                            );
+                          }
+
+                          if (isCustom && !isBarcodeReady) {
+                            return (
+                              <div className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-bold shadow-2xs border bg-violet-50 border-violet-300 text-violet-900">
+                                <QrCode size={12} className="text-violet-600 flex-shrink-0" />
+                                <span className="truncate">
+                                  {doc.customBarcodeStatus?.placedCount && doc.customBarcodeStatus.placedCount >= (doc.customBarcodeStatus.totalApprovers || 1)
+                                    ? 'Belum Konfirmasi Barcode'
+                                    : 'Belum Atur Barcode'}
+                                </span>
+                              </div>
+                            );
+                          }
+
                           return (
-                            <div className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-bold shadow-2xs border ${
-                              hasApprovers
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                                : 'bg-amber-50 border-amber-300 text-amber-900'
-                            }`}>
-                              {hasApprovers ? (
-                                <>
-                                  <Play size={10} className="text-emerald-600 fill-current ml-0.5 flex-shrink-0" />
-                                  <span className="truncate">Siap Mulai Approval</span>
-                                </>
-                              ) : (
-                                <>
-                                  <AlertCircle size={12} className="text-amber-600 flex-shrink-0" />
-                                  <span className="truncate">Perlu Setting Approver</span>
-                                </>
-                              )}
+                            <div className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-bold shadow-2xs border bg-emerald-50 border-emerald-300 text-emerald-900">
+                              <Play size={10} className="text-emerald-600 fill-current ml-0.5 flex-shrink-0" />
+                              <span className="truncate">
+                                {isCustom ? 'Siap Approval Khusus' : 'Siap Mulai Approval'}
+                              </span>
                             </div>
                           );
                         })()
@@ -451,31 +538,63 @@ export default function ApprovalTable({
                   {/* Kolom 5: Tombol Aksi (Upload Ulang, Detail, dan Edit) */}
                   <td className="py-2.5 px-2 text-center">
                     <div className="flex items-center justify-center flex-wrap gap-1 max-w-[250px] mx-auto">
-                      {doc.documentStatus === 'Menunggu Setting Approver' || doc.cycleStatus === 'setting_approver' ? (
+                      {doc.documentStatus === 'Menunggu Setting Approver' || doc.documentStatus === 'Menunggu Approval' || doc.cycleStatus === 'setting_approver' ? (
                         (() => {
-                          const hasApprovers = (doc.stages?.prepared?.totalCount > 0);
+                          const hasPrepared = doc.stages?.prepared?.totalCount > 0;
+                          const hasAllApprovers =
+                            hasPrepared &&
+                            doc.stages?.checked?.totalCount > 0 &&
+                            doc.stages?.approved?.totalCount > 0;
+                          const isCustom = doc.approvalMode === 'custom';
+                          const isBarcodeReady = Boolean(doc.customBarcodeStatus?.valid);
+                          const canStart = isCustom ? hasAllApprovers && isBarcodeReady : hasPrepared;
+
                           return (
                             <>
-                              {hasApprovers ? (
+                              {!hasPrepared ? (
+                                /* Jika dokumen BELUM ada approver sama sekali */
+                                <button
+                                  onClick={() => onOpenEdit(doc)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
+                                             bg-amber-500 hover:bg-amber-600 text-white shadow-2xs
+                                             transition-all active:scale-95 cursor-pointer"
+                                  title="Atur approver (Prepared, Checked, Approved) untuk memulai alur approval"
+                                >
+                                  <UserCheck size={12} />
+                                  <span>Atur Approver</span>
+                                </button>
+                              ) : isCustom && !isBarcodeReady ? (
                                 <>
-                                  {/* Tombol Utama: Start Approval */}
+                                  {/* Approval Khusus: wajib atur & konfirmasi barcode dulu */}
+                                  {onOpenCustomBarcode && (
+                                    <button
+                                      onClick={() => onOpenCustomBarcode(doc)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
+                                                 bg-violet-600 hover:bg-violet-700 text-white shadow-2xs
+                                                 transition-all active:scale-95 cursor-pointer"
+                                      title="Atur letak & ukuran barcode approver pada template PDF (wajib sebelum Start Approval)"
+                                    >
+                                      <QrCode size={12} />
+                                      <span>Atur Barcode</span>
+                                    </button>
+                                  )}
+
                                   <button
                                     onClick={() => onOpenStartApproval(doc)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
-                                               bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs
-                                               transition-all active:scale-95"
-                                    title="Mulai alur approval untuk dokumen ini"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold
+                                               bg-slate-100 text-slate-400 border border-slate-200 hover:bg-slate-200/70
+                                               transition-all cursor-pointer"
+                                    title="Posisi barcode belum dikonfirmasi — klik untuk melihat detail persyaratan"
                                   >
-                                    <Play size={11} className="fill-current ml-0.5" />
-                                    <span>Start Approval</span>
+                                    <Lock size={11} />
+                                    <span>Start</span>
                                   </button>
 
-                                  {/* Tombol Sekunder: Atur Approver */}
                                   <button
                                     onClick={() => onOpenEdit(doc)}
                                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold
                                                bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100
-                                               transition-all active:scale-95 shadow-2xs"
+                                               transition-all active:scale-95 shadow-2xs cursor-pointer"
                                     title="Ubah susunan approver dokumen sebelum memulai approval"
                                   >
                                     <Pencil size={11} />
@@ -483,17 +602,46 @@ export default function ApprovalTable({
                                   </button>
                                 </>
                               ) : (
-                                /* Jika dokumen BELUM ada approver sama sekali */
-                                <button
-                                  onClick={() => onOpenEdit(doc)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
-                                             bg-amber-500 hover:bg-amber-600 text-white shadow-2xs
-                                             transition-all active:scale-95"
-                                  title="Atur approver (Prepared, Checked, Approved) untuk memulai alur approval"
-                                >
-                                  <UserCheck size={12} />
-                                  <span>Atur Approver</span>
-                                </button>
+                                <>
+                                  {/* Tombol Utama: Start Approval */}
+                                  <button
+                                    onClick={() => onOpenStartApproval(doc)}
+                                    disabled={!canStart}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
+                                               bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs
+                                               transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                                    title={isCustom ? 'Mulai alur Approval Khusus untuk dokumen ini' : 'Mulai alur approval untuk dokumen ini'}
+                                  >
+                                    <Play size={11} className="fill-current ml-0.5" />
+                                    <span>Start Approval</span>
+                                  </button>
+
+                                  {/* Jika Approval Khusus & sudah terkonfirmasi, tetap beri akses Edit Barcode */}
+                                  {isCustom && onOpenCustomBarcode && (
+                                    <button
+                                      onClick={() => onOpenCustomBarcode(doc)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold
+                                                 bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100
+                                                 transition-all active:scale-95 shadow-2xs cursor-pointer"
+                                      title="Lihat atau ubah posisi barcode Approval Khusus"
+                                    >
+                                      <QrCode size={11} />
+                                      <span>Barcode</span>
+                                    </button>
+                                  )}
+
+                                  {/* Tombol Sekunder: Atur Approver */}
+                                  <button
+                                    onClick={() => onOpenEdit(doc)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold
+                                               bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100
+                                               transition-all active:scale-95 shadow-2xs cursor-pointer"
+                                    title="Ubah susunan approver dokumen sebelum memulai approval"
+                                  >
+                                    <Pencil size={11} />
+                                    <span>Atur</span>
+                                  </button>
+                                </>
                               )}
 
                               {/* Tombol Detail */}

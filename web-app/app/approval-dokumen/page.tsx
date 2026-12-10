@@ -1,7 +1,7 @@
 // app/approval-dokumen/page.tsx
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import ApprovalFilterCards, { StageFilterType } from '@/components/approval/ApprovalFilterCards';
@@ -13,6 +13,8 @@ import RejectionDetailModal from '@/components/approval/RejectionDetailModal';
 import ApprovalStartCycleConfirmModal from '@/components/approval/ApprovalStartCycleConfirmModal';
 import ApprovalDateStamperModal from '@/components/approval/ApprovalDateStamperModal';
 import ApprovalCancelModal from '@/components/approval/ApprovalCancelModal';
+import CustomBarcodePositionModal from '@/components/approval/CustomBarcodePositionModal';
+import type { ApprovalMode } from '@/lib/pdfCustomBarcode';
 import {
   RotateCw,
   Search,
@@ -66,7 +68,9 @@ export default function ApprovalDokumenPage() {
   const [startApprovalDoc, setStartApprovalDoc] = useState<ApprovalDocumentItem | null>(null);
   const [stampDateDoc, setStampDateDoc] = useState<ApprovalDocumentItem | null>(null);
   const [cancelDoc, setCancelDoc] = useState<ApprovalDocumentItem | null>(null);
+  const [customBarcodeDoc, setCustomBarcodeDoc] = useState<ApprovalDocumentItem | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const pendingBarcodeNomorRef = useRef<string | null>(null);
 
   // Load data approval dokumen dari API
   const fetchData = useCallback(async (isSilent = false) => {
@@ -93,7 +97,18 @@ export default function ApprovalDokumenPage() {
         completedTotal: 0,
         allTotal: 0,
       });
-      setDocuments(data.documents || []);
+      const docs: ApprovalDocumentItem[] = data.documents || [];
+      setDocuments(docs);
+
+      // Jika ada permintaan otomatis membuka modal Atur Posisi Barcode setelah simpan approver
+      if (pendingBarcodeNomorRef.current) {
+        const targetNomor = pendingBarcodeNomorRef.current;
+        const found = docs.find(d => d.nomorDokumen.toLowerCase() === targetNomor.toLowerCase());
+        if (found) {
+          pendingBarcodeNomorRef.current = null;
+          setCustomBarcodeDoc(found);
+        }
+      }
     } catch (error) {
       console.error('Error fetching approval documents:', error);
     } finally {
@@ -135,6 +150,32 @@ export default function ApprovalDokumenPage() {
   // Handle klik card filter stage
   const handleStageCardClick = (stage: StageFilterType) => {
     setStageFilter(stage);
+  };
+
+  // Switch mode Approval Biasa vs Approval Khusus langsung dari tabel atau modal
+  const handleSwitchApprovalMode = async (doc: ApprovalDocumentItem, mode: ApprovalMode) => {
+    try {
+      // Optimistic update di UI
+      setDocuments(prev =>
+        prev.map(d => (d.nomorDokumen === doc.nomorDokumen ? { ...d, approvalMode: mode } : d))
+      );
+
+      const res = await fetch('/review-prosedur/api/approval-dokumen/custom-barcode', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nomorDokumen: doc.nomorDokumen, approvalMode: mode }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.error('Gagal ubah mode approval:', data.error);
+      }
+
+      await fetchData(true);
+    } catch (err) {
+      console.error('Error switching approval mode:', err);
+      await fetchData(true);
+    }
   };
 
   return (
@@ -332,6 +373,8 @@ export default function ApprovalDokumenPage() {
               onOpenStartApproval={doc => setStartApprovalDoc(doc)}
               onOpenStampDate={doc => setStampDateDoc(doc)}
               onOpenCancelApproval={doc => setCancelDoc(doc)}
+              onOpenCustomBarcode={doc => setCustomBarcodeDoc(doc)}
+              onSwitchApprovalMode={handleSwitchApprovalMode}
             />
           </div>
 
@@ -359,6 +402,10 @@ export default function ApprovalDokumenPage() {
           onClose={() => setEditDoc(null)}
           document={editDoc}
           onSaved={() => fetchData(true)}
+          onSavedAndOpenBarcode={nomorDokumen => {
+            pendingBarcodeNomorRef.current = nomorDokumen;
+            fetchData(true);
+          }}
         />
 
         <ApprovalUploadModal
@@ -389,6 +436,19 @@ export default function ApprovalDokumenPage() {
           onOpenEdit={doc => {
             setEditDoc(doc);
           }}
+          onOpenCustomBarcode={doc => {
+            setCustomBarcodeDoc(doc);
+          }}
+          onModeChanged={() => {
+            fetchData(true);
+          }}
+        />
+
+        <CustomBarcodePositionModal
+          isOpen={!!customBarcodeDoc}
+          onClose={() => setCustomBarcodeDoc(null)}
+          document={customBarcodeDoc}
+          onConfirmed={() => fetchData(true)}
         />
 
         <RejectionDetailModal

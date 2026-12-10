@@ -19,8 +19,11 @@ import {
   ChevronDown,
   Search,
   Clock,
+  QrCode,
+  FileCheck2,
 } from 'lucide-react';
 import { ApprovalDocumentItem } from './ApprovalTable';
+import type { ApprovalMode } from '@/lib/pdfCustomBarcode';
 
 interface ApproverRow {
   nama: string;
@@ -42,6 +45,7 @@ interface ApprovalEditModalProps {
   onClose: () => void;
   document: ApprovalDocumentItem | null;
   onSaved: () => void;
+  onSavedAndOpenBarcode?: (nomorDokumen: string) => void;
 }
 
 /**
@@ -375,8 +379,10 @@ export default function ApprovalEditModal({
   onClose,
   document: doc,
   onSaved,
+  onSavedAndOpenBarcode,
 }: ApprovalEditModalProps) {
   const [namaDokumen, setNamaDokumen] = useState('');
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>('normal');
   const [preparedApprovers, setPreparedApprovers] = useState<ApproverRow[]>([]);
   const [checkedApprovers, setCheckedApprovers] = useState<ApproverRow[]>([]);
   const [approvedApprovers, setApprovedApprovers] = useState<ApproverRow[]>([]);
@@ -408,6 +414,7 @@ export default function ApprovalEditModal({
     if (!doc || !isOpen) return;
 
     setNamaDokumen(doc.namaDokumen || '');
+    setApprovalMode(doc.approvalMode === 'custom' ? 'custom' : 'normal');
 
     const mapApprovers = (list: any[]): ApproverRow[] => {
       if (!list || list.length === 0) return [{ nama: '', email: '' }];
@@ -551,7 +558,7 @@ export default function ApprovalEditModal({
     return true;
   };
 
-  const executeSave = async (startCycle: boolean) => {
+  const executeSave = async (startCycle: boolean, openBarcodeAfter = false) => {
     if (!validateForm()) return;
 
     const filterValid = (list: ApproverRow[]) =>
@@ -571,7 +578,8 @@ export default function ApprovalEditModal({
         body: JSON.stringify({
           nomorDokumen: doc.nomorDokumen,
           namaDokumen: namaDokumen.trim(),
-          startCycle,
+          approvalMode: !isCycleActive ? approvalMode : undefined,
+          startCycle: approvalMode === 'custom' ? false : startCycle,
           approvers: {
             prepared: validPrepared,
             checked: validChecked,
@@ -586,6 +594,12 @@ export default function ApprovalEditModal({
       }
 
       setShowConfirmStart(false);
+
+      if (openBarcodeAfter && onSavedAndOpenBarcode) {
+        onSavedAndOpenBarcode(doc.nomorDokumen);
+        onClose();
+        return;
+      }
 
       setSuccessMsg(
         data.message ||
@@ -713,6 +727,64 @@ export default function ApprovalEditModal({
                 {doc.nomorDokumen}
               </span>
             </div>
+
+            {/* Pilihan Jenis Approval: Approval Biasa vs Approval Khusus (saat belum berjalan) */}
+            {!isCycleActive && (
+              <div className="pt-2 border-t border-slate-200/70">
+                <label className="block text-xs font-bold text-slate-700 mb-2">
+                  Jenis Alur Approval
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setApprovalMode('normal')}
+                    disabled={saving}
+                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      approvalMode === 'normal'
+                        ? 'border-blue-600 bg-blue-50/70 shadow-2xs'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <FileCheck2 size={14} className={approvalMode === 'normal' ? 'text-blue-600' : 'text-slate-400'} />
+                        Approval Biasa
+                      </span>
+                      {approvalMode === 'normal' && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white">Aktif</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Alur standar dengan template halaman awal otomatis dari sistem.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setApprovalMode('custom')}
+                    disabled={saving}
+                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      approvalMode === 'custom'
+                        ? 'border-violet-600 bg-violet-50/70 shadow-2xs'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <QrCode size={14} className={approvalMode === 'custom' ? 'text-violet-600' : 'text-slate-400'} />
+                        Approval Khusus
+                      </span>
+                      {approvalMode === 'custom' && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-600 text-white">Aktif</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Tanpa template halaman awal sistem — admin atur sendiri posisi &amp; ukuran barcode.
+                    </p>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Section 2: Ketiga Approval (Prepared, Checked, Approved) */}
@@ -1002,34 +1074,62 @@ export default function ApprovalEditModal({
             </div>
 
             <h3 className="text-base font-bold text-slate-900 leading-snug">
-              Mulai Alur Approval Sekarang?
+              {approvalMode === 'custom'
+                ? 'Simpan Approver — Mode Approval Khusus'
+                : 'Mulai Alur Approval Sekarang?'}
             </h3>
             <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-              Data ketiga approver sudah lengkap. Anda dapat langsung memulai alur approval atau menyimpannya terlebih dahulu dan memulainya nanti.
+              {approvalMode === 'custom'
+                ? 'Karena dokumen menggunakan Approval Khusus, Anda perlu mengatur & mengonfirmasi posisi barcode setiap approver pada template PDF terlebih dahulu sebelum memulai alur approval.'
+                : 'Data ketiga approver sudah lengkap. Anda dapat langsung memulai alur approval atau menyimpannya terlebih dahulu dan memulainya nanti.'}
             </p>
 
             {/* Opsi Ringkas */}
-            <div className="mt-4 space-y-2.5">
-              <div className="p-3 rounded-2xl bg-blue-50/80 border border-blue-100 text-xs text-blue-900">
-                <div className="font-bold flex items-center gap-1.5 text-blue-700">
-                  <CheckCircle2 size={14} className="text-blue-600 flex-shrink-0" />
-                  <span>Masuk Alur Approval</span>
+            {approvalMode === 'custom' ? (
+              <div className="mt-4 space-y-2.5">
+                <div className="p-3 rounded-2xl bg-violet-50/80 border border-violet-200 text-xs text-violet-950">
+                  <div className="font-bold flex items-center gap-1.5 text-violet-700">
+                    <QrCode size={14} className="text-violet-600 flex-shrink-0" />
+                    <span>Simpan &amp; Atur Posisi Barcode</span>
+                  </div>
+                  <p className="text-[11px] text-violet-800/85 mt-1 leading-relaxed">
+                    Simpan daftar approver dan langsung buka halaman pengaturan drag &amp; resize posisi barcode beserta review barcode dummy.
+                  </p>
                 </div>
-                <p className="text-[11px] text-blue-800/80 mt-1 leading-relaxed">
-                  Alur approval resmi dimulai. Dokumen masuk ke tahap <strong className="text-blue-950">Prepared</strong> dan email permohonan approval langsung dikirimkan ke approver Prepared.
-                </p>
-              </div>
 
-              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
-                <div className="font-bold flex items-center gap-1.5 text-slate-800">
-                  <Clock size={14} className="text-slate-500 flex-shrink-0" />
-                  <span>Nanti Saja</span>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+                  <div className="font-bold flex items-center gap-1.5 text-slate-800">
+                    <Clock size={14} className="text-slate-500 flex-shrink-0" />
+                    <span>Simpan Saja (Perlu Approval)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Simpan susunan approver ke tab <strong>Perlu Approval</strong>. Anda bisa mengatur posisi barcode nanti sebelum klik Start Approval.
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                  Hanya simpan susunan data approver ke sistem. Alur approval belum berjalan dan belum ada email yang dikirimkan.
-                </p>
               </div>
-            </div>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                <div className="p-3 rounded-2xl bg-blue-50/80 border border-blue-100 text-xs text-blue-900">
+                  <div className="font-bold flex items-center gap-1.5 text-blue-700">
+                    <CheckCircle2 size={14} className="text-blue-600 flex-shrink-0" />
+                    <span>Masuk Alur Approval</span>
+                  </div>
+                  <p className="text-[11px] text-blue-800/80 mt-1 leading-relaxed">
+                    Alur approval resmi dimulai. Dokumen masuk ke tahap <strong className="text-blue-950">Prepared</strong> dan email permohonan approval langsung dikirimkan ke approver Prepared.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+                  <div className="font-bold flex items-center gap-1.5 text-slate-800">
+                    <Clock size={14} className="text-slate-500 flex-shrink-0" />
+                    <span>Nanti Saja</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Hanya simpan susunan data approver ke sistem. Alur approval belum berjalan dan belum ada email yang dikirimkan.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Tombol Aksi */}
             <div className="mt-6 flex flex-col sm:flex-row items-center justify-end gap-2.5">
@@ -1044,21 +1144,37 @@ export default function ApprovalEditModal({
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={() => executeSave(false)}
+                  onClick={() => executeSave(false, false)}
                   disabled={saving}
-                  className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all disabled:opacity-50"
+                  className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? 'Menyimpan...' : 'Nanti Saja'}
+                  {saving ? 'Menyimpan...' : approvalMode === 'custom' ? 'Simpan Saja' : 'Nanti Saja'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => executeSave(true)}
-                  disabled={saving}
-                  className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm shadow-blue-500/25 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5"
-                >
-                  {saving && <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />}
-                  <span>Masuk Alur Approval</span>
-                </button>
+                {approvalMode === 'custom' ? (
+                  <button
+                    type="button"
+                    onClick={() => executeSave(false, true)}
+                    disabled={saving}
+                    className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shadow-sm shadow-violet-500/25 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {saving ? (
+                      <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />
+                    ) : (
+                      <QrCode size={14} />
+                    )}
+                    <span>Simpan &amp; Atur Barcode</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => executeSave(true, false)}
+                    disabled={saving}
+                    className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm shadow-blue-500/25 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {saving && <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />}
+                    <span>Masuk Alur Approval</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

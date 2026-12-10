@@ -74,7 +74,7 @@ export default function LoginPage() {
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-slate-100/80 rounded-full blur-3xl pointer-events-none -z-10" />
 
       {/* Main Container */}
-      <div className="w-full max-w-4xl relative z-10">
+      <div className="w-full max-w-5xl relative z-10">
         
         {/* Brand Header (Mobile & Top Branding) */}
         <div className="flex flex-col items-center mb-6 text-center">
@@ -90,8 +90,8 @@ export default function LoginPage() {
         {/* Dual-Card Modern White Container */}
         <div className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_20px_60px_-15px_rgba(15,23,42,0.08)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 transition-all">
           
-          {/* Left Section: Login Form (Col 7) */}
-          <div className="p-6 sm:p-8 lg:p-10 lg:col-span-7 flex flex-col justify-between order-2 lg:order-1">
+          {/* Left Section: Login Form (Col 6) */}
+          <div className="p-6 sm:p-8 lg:p-10 lg:col-span-6 flex flex-col justify-between order-2 lg:order-1">
             <div>
               {/* Yazaki Brand Logo on Form */}
               <div className="flex items-center justify-between mb-5">
@@ -258,17 +258,33 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {/* Right Section: Pure Visual Image (Col 5) */}
-          <div className="relative w-full min-h-[300px] sm:min-h-[360px] lg:min-h-full lg:col-span-5 order-1 lg:order-2 overflow-hidden bg-slate-100 border-b lg:border-b-0 lg:border-l border-slate-200/80">
-            <Image
-              src="/review-prosedur/images/sop-procedure-review.jpg"
-              alt="SOP Procedure Review Session Meeting"
-              fill
-              className="object-cover object-center transition-transform duration-700 hover:scale-105"
-              priority
-            />
-            {/* Subtle soft gradient edge for elegance */}
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/20 via-transparent to-transparent pointer-events-none" />
+          {/* Right Section: Full Uncropped Visual Showcase (Col 6) */}
+          <div className="relative w-full lg:col-span-6 order-1 lg:order-2 flex flex-col items-center justify-center p-6 sm:p-8 bg-gradient-to-br from-slate-50 via-blue-50/70 to-indigo-50/80 border-b lg:border-b-0 lg:border-l border-slate-200/80 overflow-hidden">
+            {/* Subtle decorative glows */}
+            <div className="absolute -top-24 -right-24 w-64 h-64 bg-blue-200/40 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-indigo-200/35 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="relative z-10 w-full space-y-5">
+              {/* Top Pill */}
+              <div className="flex items-center justify-center">
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/90 border border-blue-200/70 shadow-2xs text-[11px] font-bold text-blue-800 tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                  PT. Jatim Autocomp Indonesia &bull; QMS
+                </span>
+              </div>
+
+              {/* Full 16:9 Uncropped Image Card */}
+              <div className="w-full rounded-2xl overflow-hidden shadow-xl shadow-slate-900/10 ring-1 ring-slate-900/10 bg-white">
+                <Image
+                  src="/review-prosedur/images/gambar-login.jpeg"
+                  alt="Review Prosedur / Work Instruction JAI"
+                  width={1600}
+                  height={900}
+                  className="w-full h-auto block transition-transform duration-700 hover:scale-[1.03]"
+                  priority
+                />
+              </div>
+            </div>
           </div>
 
         </div>

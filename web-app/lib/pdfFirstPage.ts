@@ -39,6 +39,46 @@ export interface GenerateFirstPageParams {
   appUrl: string;
 }
 
+/**
+ * Format gabungan jabatan + unit tanpa duplikasi kata (case-insensitive).
+ * Contoh:
+ * - ("DFM", "DFM") -> "DFM"
+ * - ("Presdir", "PRESDIR") -> "Presdir"
+ * - ("JMGR", "FATP-EXIM") -> "JMGR FATP-EXIM"
+ * - ("JMGR FATP-EXIM", "FATP-EXIM") -> "JMGR FATP-EXIM"
+ */
+export function formatJabatanUnit(jabatan?: string | null, unit?: string | null): string {
+  const dedupeWords = (str: string) => {
+    const words = str.trim().split(/\s+/).filter(Boolean);
+    const cleaned: string[] = [];
+    for (const w of words) {
+      if (cleaned.length === 0 || cleaned[cleaned.length - 1].toLowerCase() !== w.toLowerCase()) {
+        cleaned.push(w);
+      }
+    }
+    return cleaned.join(' ');
+  };
+
+  const jab = dedupeWords(jabatan || '');
+  const u = dedupeWords(unit || '');
+
+  if (!jab && !u) return '';
+  if (!jab) return u;
+  if (!u) return jab;
+
+  const jabLow = jab.toLowerCase();
+  const unitLow = u.toLowerCase();
+
+  if (jabLow === unitLow || jabLow.includes(unitLow)) {
+    return jab;
+  }
+  if (unitLow.includes(jabLow)) {
+    return u;
+  }
+
+  return dedupeWords(`${jab} ${u}`);
+}
+
 /** Petakan level dokumen ke label yang tampil di pojok kanan atas halaman.
  *  Dicari digit 1/2/3 di mana pun dalam string levelDokumen (mis. "3",
  *  "Level 3", "LV-3" semua cocok ke "3").
@@ -293,7 +333,7 @@ export async function generateFirstPage(params: GenerateFirstPageParams): Promis
 
       const nameBaselineTop = qrTopEdge + qrSize + 12;
       const rawName = person.nama?.trim() || person.email;
-      const jabatanUnit = [person.jabatan?.trim(), person.unit?.trim()].filter(Boolean).join(' ');
+      const jabatanUnit = formatJabatanUnit(person.jabatan, person.unit);
       const displayName = jabatanUnit ? `${rawName} / ${jabatanUnit}` : rawName;
       drawCentered(page, displayName, colCenterX, nameBaselineTop, 9.5, centuryGothicBold, BLACK, colWidth - 8, 7);
     }
