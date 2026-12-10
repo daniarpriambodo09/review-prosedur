@@ -133,6 +133,7 @@ interface ApprovalTableProps {
   onOpenCancelApproval?: (doc: ApprovalDocumentItem) => void;
   onOpenCustomBarcode?: (doc: ApprovalDocumentItem) => void;
   onSwitchApprovalMode?: (doc: ApprovalDocumentItem, mode: ApprovalMode) => void;
+  onOpenEditRegularBarcode?: (doc: ApprovalDocumentItem) => void;
 }
 
 export default function ApprovalTable({
@@ -147,6 +148,7 @@ export default function ApprovalTable({
   onOpenCancelApproval,
   onOpenCustomBarcode,
   onSwitchApprovalMode,
+  onOpenEditRegularBarcode,
 }: ApprovalTableProps) {
   if (loading) {
     return (
@@ -699,6 +701,20 @@ export default function ApprovalTable({
                             >
                               <Pencil size={11} />
                               <span>Edit Tanggal</span>
+                            </button>
+                          )}
+
+                          {/* Tombol Edit Barcode PDF Reguler (ubah Nama, Jabatan & posisi barcode halaman 1) */}
+                          {onOpenEditRegularBarcode && doc.approvalMode !== 'custom' && (
+                            <button
+                              onClick={() => onOpenEditRegularBarcode(doc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold
+                                         bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs
+                                         transition-all active:scale-95 cursor-pointer"
+                              title="Edit Nama, Jabatan, dan posisi/koordinat barcode halaman pertama PDF reguler"
+                            >
+                              <QrCode size={12} />
+                              <span>Edit Barcode</span>
                             </button>
                           )}
 

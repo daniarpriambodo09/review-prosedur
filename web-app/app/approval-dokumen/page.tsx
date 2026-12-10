@@ -14,6 +14,7 @@ import ApprovalStartCycleConfirmModal from '@/components/approval/ApprovalStartC
 import ApprovalDateStamperModal from '@/components/approval/ApprovalDateStamperModal';
 import ApprovalCancelModal from '@/components/approval/ApprovalCancelModal';
 import CustomBarcodePositionModal from '@/components/approval/CustomBarcodePositionModal';
+import RegularBarcodeEditorModal from '@/components/approval/RegularBarcodeEditorModal';
 import type { ApprovalMode } from '@/lib/pdfCustomBarcode';
 import {
   RotateCw,
@@ -69,6 +70,7 @@ export default function ApprovalDokumenPage() {
   const [stampDateDoc, setStampDateDoc] = useState<ApprovalDocumentItem | null>(null);
   const [cancelDoc, setCancelDoc] = useState<ApprovalDocumentItem | null>(null);
   const [customBarcodeDoc, setCustomBarcodeDoc] = useState<ApprovalDocumentItem | null>(null);
+  const [regularBarcodeDoc, setRegularBarcodeDoc] = useState<ApprovalDocumentItem | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const pendingBarcodeNomorRef = useRef<string | null>(null);
 
@@ -375,6 +377,7 @@ export default function ApprovalDokumenPage() {
               onOpenCancelApproval={doc => setCancelDoc(doc)}
               onOpenCustomBarcode={doc => setCustomBarcodeDoc(doc)}
               onSwitchApprovalMode={handleSwitchApprovalMode}
+              onOpenEditRegularBarcode={doc => setRegularBarcodeDoc(doc)}
             />
           </div>
 
@@ -395,6 +398,7 @@ export default function ApprovalDokumenPage() {
           onClose={() => setDetailDoc(null)}
           document={detailDoc}
           onOpenStampDate={doc => setStampDateDoc(doc)}
+          onOpenEditRegularBarcode={doc => setRegularBarcodeDoc(doc)}
         />
 
         <ApprovalEditModal
@@ -449,6 +453,14 @@ export default function ApprovalDokumenPage() {
           onClose={() => setCustomBarcodeDoc(null)}
           document={customBarcodeDoc}
           onConfirmed={() => fetchData(true)}
+        />
+
+        <RegularBarcodeEditorModal
+          isOpen={!!regularBarcodeDoc}
+          onClose={() => setRegularBarcodeDoc(null)}
+          nomorDokumen={regularBarcodeDoc?.nomorDokumen || ''}
+          namaDokumen={regularBarcodeDoc?.namaDokumen || ''}
+          onSaved={() => fetchData(true)}
         />
 
         <RejectionDetailModal

@@ -16,7 +16,18 @@
 
 import { PDFDocument, PDFPage, PDFFont, rgb, type RGB } from 'pdf-lib';
 import QRCode from 'qrcode';
-import { loadCustomFonts } from './pdfFonts';
+import { loadCustomFonts, loadJapaneseBoldFont, needsUnicodeFont } from './pdfFonts';
+
+export interface BarcodePositionRatio {
+  /** Rasio posisi kiri kotak QR terhadap lebar halaman (0..1) */
+  xRatio: number;
+  /** Rasio posisi atas kotak QR terhadap tinggi halaman (0..1) */
+  yRatio: number;
+  /** Rasio lebar kotak QR terhadap lebar halaman (0..1) */
+  widthRatio: number;
+  /** Rasio tinggi kotak QR terhadap tinggi halaman (0..1) */
+  heightRatio: number;
+}
 
 export interface ApprovalPerson {
   nama: string | null;
@@ -24,6 +35,8 @@ export interface ApprovalPerson {
   verificationCode: string;
   jabatan?: string | null;
   unit?: string | null;
+  /** Opsional: override posisi & ukuran QR barcode pada halaman pertama PDF reguler */
+  customPosition?: BarcodePositionRatio | null;
 }
 
 export interface GenerateFirstPageParams {
@@ -91,8 +104,11 @@ function getDocumentTypeLabel(levelDokumen: string): string {
   return 'Work Instruction';
 }
 
-const PAGE_WIDTH  = 595.5;
-const PAGE_HEIGHT = 842.25;
+export const FIRST_PAGE_WIDTH  = 595.5;
+export const FIRST_PAGE_HEIGHT = 842.25;
+
+const PAGE_WIDTH  = FIRST_PAGE_WIDTH;
+const PAGE_HEIGHT = FIRST_PAGE_HEIGHT;
 
 const OUTER_LEFT  = 56.7;
 const OUTER_RIGHT = 538.8;
@@ -107,6 +123,41 @@ const CONTENT_ROW_TOP   = HEADER_ROW_TOP + HEADER_ROW_HEIGHT; // ~698.0
 const ENTRY_HEIGHT_DEFAULT = 56.7; // tinggi 1 entri (qr+nama) versi template asli (1 orang/role)
 const ENTRY_HEIGHT_MIN     = 40;   // batas bawah tinggi per-entri sebelum dianggap terlalu padat
 const TABLE_MAX_BOTTOM     = 800;  // batas bawah tabel sebelum masuk area footer/margin halaman
+
+/**
+ * Hitung koordinat rasio default (0..1) dari 1 barcode pada template halaman pertama PDF reguler.
+ * Digunakan untuk backward-compatibility dokumen lama agar editor langsung menampilkan
+ * posisi barcode eksisting di lokasi aslinya.
+ */
+export function computeDefaultFirstPageBarcodePosition(
+  role: 'approved' | 'checked' | 'prepared',
+  indexInRole: number,
+  counts: { approved: number; checked: number; prepared: number }
+): BarcodePositionRatio {
+  const colIdx = role === 'approved' ? 0 : role === 'checked' ? 1 : 2;
+  const colLeft = COL_BOUNDS[colIdx];
+  const colRight = COL_BOUNDS[colIdx + 1];
+  const colCenterX = (colLeft + colRight) / 2;
+
+  const maxCount = Math.max(1, counts.approved, counts.checked, counts.prepared);
+  const availableHeight = TABLE_MAX_BOTTOM - CONTENT_ROW_TOP;
+  const entryHeight = Math.max(
+    ENTRY_HEIGHT_MIN,
+    Math.min(ENTRY_HEIGHT_DEFAULT, availableHeight / maxCount)
+  );
+
+  const entryTop = CONTENT_ROW_TOP + indexInRole * entryHeight;
+  const qrSize = Math.min(entryHeight * 0.52, 40);
+  const qrX = colCenterX - qrSize / 2;
+  const qrTopEdge = entryTop + (entryHeight - qrSize) / 2 - 7;
+
+  return {
+    xRatio: qrX / PAGE_WIDTH,
+    yRatio: qrTopEdge / PAGE_HEIGHT,
+    widthRatio: qrSize / PAGE_WIDTH,
+    heightRatio: qrSize / PAGE_HEIGHT,
+  };
+}
 
 const BLACK: RGB = rgb(0, 0, 0);
 const GRAY:  RGB = rgb(0.45, 0.45, 0.45);
@@ -158,18 +209,42 @@ function drawCentered(
   });
 }
 
-function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [''];
+function wrapParagraph(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
   const lines: string[] = [];
   let current = '';
+
+  const pushWordWithCharWrap = (word: string) => {
+    if (font.widthOfTextAtSize(word, size) <= maxWidth) {
+      lines.push(word);
+      return;
+    }
+    let chunk = '';
+    for (const ch of Array.from(word)) {
+      const next = chunk + ch;
+      if (chunk && font.widthOfTextAtSize(next, size) > maxWidth) {
+        lines.push(chunk);
+        chunk = ch;
+      } else {
+        chunk = next;
+      }
+    }
+    if (chunk) lines.push(chunk);
+  };
+
   for (const word of words) {
     const candidate = current ? `${current} ${word}` : word;
-    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !current) {
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
       current = candidate;
     } else {
-      lines.push(current);
-      current = word;
+      if (current) lines.push(current);
+      if (font.widthOfTextAtSize(word, size) > maxWidth) {
+        pushWordWithCharWrap(word);
+        current = '';
+      } else {
+        current = word;
+      }
     }
   }
   if (current) lines.push(current);
@@ -182,22 +257,44 @@ function drawCenteredMultiline(
   centerX: number,
   centerTop: number,
   size: number,
-  font: PDFFont,
+  defaultFont: PDFFont,
   color: RGB,
   maxWidth: number,
-  lineStep = size * 1.28
+  lineStep = size * 1.28,
+  unicodeFont: PDFFont | null = null
 ) {
-  const lines = wrapText(text, font, size, maxWidth);
-  const totalHeight = (lines.length - 1) * lineStep;
-  const startTop = centerTop - totalHeight / 2;
+  const rawParagraphs = (text || '').replace(/\r\n/g, '\n').split('\n');
+  const renderedLines: { text: string; font: PDFFont }[] = [];
 
-  lines.forEach((line, idx) => {
-    const w = font.widthOfTextAtSize(line, size);
-    page.drawText(line, {
+  for (const para of rawParagraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      renderedLines.push({ text: '', font: defaultFont });
+      continue;
+    }
+    const lineFont = unicodeFont && needsUnicodeFont(trimmed) ? unicodeFont : defaultFont;
+    const wrapped = wrapParagraph(trimmed, lineFont, size, maxWidth);
+    for (const wLine of wrapped) {
+      renderedLines.push({ text: wLine, font: lineFont });
+    }
+  }
+
+  // Buang baris kosong di awal/akhir saja (pertahankan baris kosong di tengah jika user sengaja double Enter)
+  while (renderedLines.length > 1 && !renderedLines[0].text) renderedLines.shift();
+  while (renderedLines.length > 1 && !renderedLines[renderedLines.length - 1].text) renderedLines.pop();
+  if (renderedLines.length === 0) renderedLines.push({ text: '', font: defaultFont });
+
+  const totalHeight = (renderedLines.length - 1) * lineStep;
+  const startTop = Math.max(256, centerTop - totalHeight / 2);
+
+  renderedLines.forEach((item, idx) => {
+    if (!item.text) return;
+    const w = item.font.widthOfTextAtSize(item.text, size);
+    page.drawText(item.text, {
       x: centerX - w / 2,
       y: fromTop(startTop + idx * lineStep),
       size,
-      font,
+      font: item.font,
       color,
     });
   });
@@ -211,6 +308,17 @@ export async function generateFirstPage(params: GenerateFirstPageParams): Promis
 
   // Load custom fonts: Century Gothic (Bold & Regular) dengan fallback ke Helvetica
   const { centuryGothic, centuryGothicBold } = await loadCustomFonts(pdfDoc);
+
+  // Load font Jepang on-demand jika judul atau nama/jabatan mengandung karakter non-WinAnsi (Kanji/Kana/dll)
+  const hasAnyUnicode =
+    needsUnicodeFont(nomorDokumen) ||
+    needsUnicodeFont(namaDokumen) ||
+    [...approved, ...checked, ...prepared].some(
+      p => needsUnicodeFont(p.nama || '') || needsUnicodeFont(p.jabatan || '') || needsUnicodeFont(p.unit || '')
+    );
+  const japaneseBold = hasAnyUnicode ? await loadJapaneseBoldFont(pdfDoc) : null;
+  const pickFont = (txt: string, fallbackFont: PDFFont) =>
+    japaneseBold && needsUnicodeFont(txt) ? japaneseBold : fallbackFont;
 
   const centerX = (OUTER_LEFT + OUTER_RIGHT) / 2;
 
@@ -243,8 +351,8 @@ export async function generateFirstPage(params: GenerateFirstPageParams): Promis
   // Nomor dokumen: Century Gothic Bold 15pt
   // Nama dokumen: Century Gothic Bold 18pt (dengan multiline jika judul panjang)
   const maxTitleWidth = OUTER_RIGHT - OUTER_LEFT - 40;
-  drawCentered(page, nomorDokumen, centerX, 238, 15, centuryGothicBold, BLACK, maxTitleWidth);
-  drawCenteredMultiline(page, namaDokumen, centerX, 272, 18, centuryGothicBold, BLACK, maxTitleWidth);
+  drawCentered(page, nomorDokumen, centerX, 238, 15, pickFont(nomorDokumen, centuryGothicBold), BLACK, maxTitleWidth);
+  drawCenteredMultiline(page, namaDokumen, centerX, 272, 18, centuryGothicBold, BLACK, maxTitleWidth, 18 * 1.28, japaneseBold);
 
   // ── 4. Tabel Approval (Bawah Halaman) ───────────────────────────────────────
   const roleColumns: { label: string; people: ApprovalPerson[] }[] = [
@@ -316,9 +424,27 @@ export async function generateFirstPage(params: GenerateFirstPageParams): Promis
       const person = people[p];
       const entryTop = CONTENT_ROW_TOP + p * entryHeight;
 
-      const qrSize = Math.min(entryHeight * 0.52, 40);
-      const qrX = colCenterX - qrSize / 2;
-      const qrTopEdge = entryTop + (entryHeight - qrSize) / 2 - 7;
+      let qrSize = Math.min(entryHeight * 0.52, 40);
+      let qrX = colCenterX - qrSize / 2;
+      let qrTopEdge = entryTop + (entryHeight - qrSize) / 2 - 7;
+      let labelCenterX = colCenterX;
+      let labelMaxWidth = colWidth - 8;
+
+      if (
+        person.customPosition &&
+        typeof person.customPosition.xRatio === 'number' &&
+        typeof person.customPosition.yRatio === 'number' &&
+        person.customPosition.widthRatio > 0 &&
+        person.customPosition.heightRatio > 0
+      ) {
+        const boxW = person.customPosition.widthRatio * PAGE_WIDTH;
+        const boxH = person.customPosition.heightRatio * PAGE_HEIGHT;
+        qrSize = Math.max(16, Math.min(boxW, boxH));
+        qrX = person.customPosition.xRatio * PAGE_WIDTH + (boxW - qrSize) / 2;
+        qrTopEdge = person.customPosition.yRatio * PAGE_HEIGHT + (boxH - qrSize) / 2;
+        labelCenterX = person.customPosition.xRatio * PAGE_WIDTH + boxW / 2;
+        labelMaxWidth = Math.max(colWidth - 8, boxW + 70);
+      }
 
       const verifyUrl = `${appUrl}/review-prosedur/verify/${person.verificationCode}`;
       const qrPngBuffer = await QRCode.toBuffer(verifyUrl, { margin: 0, width: 200, errorCorrectionLevel: 'M' });
@@ -335,7 +461,7 @@ export async function generateFirstPage(params: GenerateFirstPageParams): Promis
       const rawName = person.nama?.trim() || person.email;
       const jabatanUnit = formatJabatanUnit(person.jabatan, person.unit);
       const displayName = jabatanUnit ? `${rawName} / ${jabatanUnit}` : rawName;
-      drawCentered(page, displayName, colCenterX, nameBaselineTop, 9.5, centuryGothicBold, BLACK, colWidth - 8, 7);
+      drawCentered(page, displayName, labelCenterX, nameBaselineTop, 9.5, pickFont(displayName, centuryGothicBold), BLACK, labelMaxWidth, 7);
     }
   }
 

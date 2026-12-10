@@ -27,6 +27,7 @@ const FONT_FILES = {
   centuryGothic:      'GOTHIC.TTF',
   centuryGothicBold:  'GOTHICB.TTF',
   centuryGothicItalic: 'GOTHICI.TTF',
+  japaneseBold:       'YUGOTHB.TTF',
 } as const;
 
 export interface CustomFonts {
@@ -76,4 +77,33 @@ export async function loadCustomFonts(pdfDoc: PDFDocument): Promise<CustomFonts>
   warnedMissing = true; // hanya print peringatan detail sekali per proses server
 
   return { arialNarrow, centuryGothic, centuryGothicBold, centuryGothicItalic };
+}
+
+/**
+ * Cek apakah teks mengandung karakter non-WinAnsi (mis. Kanji/Hiragana/Katakana Jepang)
+ * yang tidak tersedia di Century Gothic / Helvetica.
+ */
+export function needsUnicodeFont(text: string): boolean {
+  if (!text) return false;
+  // Karakter di luar ASCII & Latin-1 Supplement (0x00..0xFF)
+  return /[^\u0000-\u00FF]/.test(text);
+}
+
+/**
+ * Embed font Jepang (Yu Gothic Bold) secara on-demand hanya jika teks membutuhkan Unicode/CJK.
+ */
+export async function loadJapaneseBoldFont(pdfDoc: PDFDocument): Promise<PDFFont | null> {
+  pdfDoc.registerFontkit(fontkit);
+  const fullPath = path.join(FONTS_DIR, FONT_FILES.japaneseBold);
+  if (!existsSync(fullPath)) {
+    console.warn(`[pdfFonts] Font Jepang tidak ditemukan di: ${fullPath}`);
+    return null;
+  }
+  try {
+    const bytes = await readFile(fullPath);
+    return await pdfDoc.embedFont(bytes, { subset: true });
+  } catch (err) {
+    console.warn('[pdfFonts] Gagal embed font Jepang (YUGOTHB.TTF):', err);
+    return null;
+  }
 }

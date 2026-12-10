@@ -18,6 +18,7 @@ import {
   Mail,
   AlertTriangle,
   Pencil,
+  QrCode,
 } from 'lucide-react';
 import { ApprovalDocumentItem } from './ApprovalTable';
 
@@ -26,6 +27,7 @@ interface ApprovalDetailModalProps {
   onClose: () => void;
   document: ApprovalDocumentItem | null;
   onOpenStampDate?: (doc: ApprovalDocumentItem) => void;
+  onOpenEditRegularBarcode?: (doc: ApprovalDocumentItem) => void;
 }
 
 function formatDate(iso: string | null | undefined): string {
@@ -51,6 +53,7 @@ export default function ApprovalDetailModal({
   onClose,
   document: doc,
   onOpenStampDate,
+  onOpenEditRegularBarcode,
 }: ApprovalDetailModalProps) {
   // Tutup dengan Escape
   useEffect(() => {
@@ -466,6 +469,23 @@ export default function ApprovalDetailModal({
                 </button>
               )
             )}
+            {/* Tombol Edit Barcode PDF Reguler untuk dokumen selesai */}
+            {(doc.documentStatus === 'Relevan' || doc.cycleStatus === 'completed') &&
+              doc.approvalMode !== 'custom' &&
+              onOpenEditRegularBarcode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenEditRegularBarcode(doc);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition-all active:scale-95 cursor-pointer"
+                  title="Edit Nama, Jabatan, dan posisi barcode pada halaman pertama PDF reguler"
+                >
+                  <QrCode size={12} />
+                  <span>Edit Barcode</span>
+                </button>
+              )}
           </div>
           <button
             onClick={onClose}

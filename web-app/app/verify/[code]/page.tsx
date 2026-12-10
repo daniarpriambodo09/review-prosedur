@@ -12,6 +12,7 @@ interface VerifyInfo {
   role: 'prepared' | 'checked' | 'approved';
   roleLabel: string;
   nama: string | null;
+  jabatan?: string | null;
   email: string;
   accAt: string;
   nomorDokumen: string;
@@ -122,7 +123,7 @@ export default function VerifyPage() {
             <div className="px-4 py-3">
               <p className="text-xs text-slate-500 mb-0.5">Disetujui oleh</p>
               <p className="text-sm font-semibold text-slate-800">
-                {info.nama ? `${info.nama} · ` : ''}{info.email}
+                {info.nama ? `${info.nama}${info.jabatan ? ` / ${info.jabatan}` : ''} · ` : ''}{info.email}
               </p>
             </div>
             <div className="px-4 py-3">

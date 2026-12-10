@@ -17,7 +17,8 @@ import { ensureDecryptedPdf } from './pdfDecrypt';
 /** Dipertahankan untuk kompatibilitas — mengganti halaman 1 secara in-place. */
 export async function replaceFirstPage(
   originalPdfBytes: Uint8Array,
-  newFirstPageBytes: Uint8Array
+  newFirstPageBytes: Uint8Array,
+  documentTitle?: string
 ): Promise<Uint8Array> {
   const cleanOriginalBytes = await ensureDecryptedPdf(originalPdfBytes);
   const originalPdf        = await PDFDocument.load(cleanOriginalBytes);
@@ -26,6 +27,10 @@ export async function replaceFirstPage(
   const [copiedFirstPage] = await originalPdf.copyPages(newFirstPagePdf, [0]);
   originalPdf.insertPage(0, copiedFirstPage);
   originalPdf.removePage(1);
+
+  if (documentTitle && documentTitle.trim()) {
+    originalPdf.setTitle(documentTitle.trim());
+  }
 
   return originalPdf.save();
 }

@@ -17,7 +17,7 @@ export async function GET(
     const { code } = await params;
 
     const result = await client.query(
-      `SELECT a.role, a.nama, a.email, a.acc_at,
+      `SELECT a.role, a.nama, a.email, a.acc_at, a.jabatan_override,
               c.nomor_dokumen, pd.nama_dokumen
        FROM procedure_approval_actions a
        JOIN procedure_approval_cycles c ON c.id = a.cycle_id
@@ -38,6 +38,7 @@ export async function GET(
       role:         row.role,
       roleLabel:    STAGE_DISPLAY[row.role as ApprovalRole],
       nama:         row.nama,
+      jabatan:      row.jabatan_override || null,
       email:        row.email,
       accAt:        row.acc_at,
       nomorDokumen: row.nomor_dokumen,

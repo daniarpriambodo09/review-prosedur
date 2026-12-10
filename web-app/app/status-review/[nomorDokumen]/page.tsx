@@ -35,10 +35,11 @@ import { AdminLayout } from '@/components/layout/AdminLayout';
 import DocumentModal from '@/components/documents/DocumentModal';
 import ApprovalCard from '@/components/status-review/ApprovalCard';
 import EditProcedureModal from '@/components/status-review/EditProcedureModal';
+import RegularBarcodeEditorModal from '@/components/approval/RegularBarcodeEditorModal';
 import DocumentChat from '@/components/chat/DocumentChat';
 import {
   ArrowLeft, Hash, FileText, Calendar, RefreshCw, Building2, User, Mail,
-  Eye, Users, Pencil, Trash2, Send, XCircle, Clock,
+  Eye, Users, Pencil, Trash2, Send, XCircle, Clock, QrCode,
   ShieldAlert, ShieldCheck, Copy, Check, ArrowRight, Layers, FileCheck,
 } from 'lucide-react';
 
@@ -309,6 +310,7 @@ export default function DocumentDetailPage() {
   const [isPdfOpen,      setIsPdfOpen]      = useState(false);
   const [isApprovalOpen, setIsApprovalOpen] = useState(false);
   const [isEditOpen,     setIsEditOpen]     = useState(false);
+  const [isRegularBarcodeOpen, setIsRegularBarcodeOpen] = useState(false);
 
   const handleCopyNomor = () => {
     if (!doc?.nomorDokumen) return;
@@ -816,6 +818,24 @@ export default function DocumentDetailPage() {
                     <ArrowRight size={14} className="text-indigo-500 group-hover:translate-x-0.5 transition-transform" />
                   </button>
 
+                  {/* Aksi 2.5: Edit Barcode Halaman 1 PDF Reguler (termasuk dokumen lama) */}
+                  <button
+                    type="button"
+                    onClick={() => setIsRegularBarcodeOpen(true)}
+                    className="w-full flex items-center justify-between p-3 rounded-2xl bg-violet-50/80 hover:bg-violet-100/90 text-violet-700 border border-violet-200/80 transition-all font-semibold text-xs cursor-pointer group shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-xs">
+                        <QrCode size={15} />
+                      </div>
+                      <div className="text-left">
+                        <p className="font-bold text-slate-900 group-hover:text-violet-700">Edit Barcode PDF</p>
+                        <p className="text-[10px] text-slate-400 font-normal">Ubah Nama, Jabatan &amp; posisi barcode</p>
+                      </div>
+                    </div>
+                    <ArrowRight size={14} className="text-violet-500 group-hover:translate-x-0.5 transition-transform" />
+                  </button>
+
                   {/* Aksi 3: Edit Prosedur */}
                   <button
                     type="button"
@@ -1013,6 +1033,14 @@ export default function DocumentDetailPage() {
           isOpen={isEditOpen}
           onClose={() => setIsEditOpen(false)}
           procedure={doc}
+          onSaved={loadData}
+        />
+
+        <RegularBarcodeEditorModal
+          isOpen={isRegularBarcodeOpen}
+          onClose={() => setIsRegularBarcodeOpen(false)}
+          nomorDokumen={doc.nomorDokumen}
+          namaDokumen={doc.namaDokumen}
           onSaved={loadData}
         />
       </AdminLayout>
