@@ -6,11 +6,32 @@
 
 import type { PoolClient } from 'pg';
 import crypto from 'crypto';
+import path from 'path';
+import { existsSync } from 'fs';
+import { readFile, writeFile, mkdir } from 'fs/promises';
 import {
   computeDefaultFirstPageBarcodePosition,
   formatJabatanUnit,
+  generateFirstPage,
+  type ApprovalPerson,
   type BarcodePositionRatio,
 } from './pdfFirstPage';
+import { replaceFirstPage } from './pdfMerge';
+import { getActiveSmtpSettings } from './mailer';
+
+const UPLOAD_DIR = path.join(process.cwd(), 'public', 'uploads', 'documents');
+
+export function buildSafeDownloadFileName(nomorDokumen: string, namaDokumen: string): string {
+  const sanitize = (val: string) =>
+    val
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const safeNomor = sanitize(nomorDokumen);
+  const safeTitle = sanitize(namaDokumen);
+  const base = safeTitle ? `${safeNomor} - ${safeTitle}` : safeNomor;
+  return `${base.slice(0, 180)}.pdf`;
+}
 
 export type RegularBarcodeRole = 'approved' | 'checked' | 'prepared';
 
@@ -345,4 +366,149 @@ export async function loadRegularBarcodeData(
     hasCompletedCycle: Boolean(completedCycle),
     items,
   };
+}
+
+const DRAFT_APPROVAL_STATUSES = new Set([
+  'Menunggu Setting Approver',
+  'Menunggu Approval',
+  'Menunggu ACC Prepared',
+  'Menunggu ACC Checked',
+  'Menunggu ACC Approved',
+  'Revisi',
+  'Ditolak',
+]);
+
+/**
+ * Sinkronkan perubahan Judul / Nomor / Level dokumen dari "Edit Data" ke
+ * halaman pertama PDF reguler (jika sudah ter-generate) serta `procedure_files.file_name`.
+ * Untuk dokumen Approval Khusus ('custom') atau masih tahap draft approval, hanya
+ * `file_name` unduhan yang disinkronkan agar template/draft PDF tidak tertimpa.
+ */
+export async function syncRegularPdfTitleAfterEdit(
+  client: PoolClient,
+  params: {
+    nomorDokumen: string;
+    namaDokumen: string;
+    levelDokumen: string;
+    status: string;
+  }
+): Promise<{ synced: boolean; regeneratedPdf: boolean; version?: number }> {
+  const { nomorDokumen, namaDokumen, levelDokumen, status } = params;
+  const data = await loadRegularBarcodeData(client, nomorDokumen);
+  if (!data || !data.activeFile) {
+    return { synced: false, regeneratedPdf: false };
+  }
+
+  const downloadFileName = buildSafeDownloadFileName(nomorDokumen, namaDokumen);
+
+  const relativePath = data.activeFile.filePath.startsWith('/')
+    ? data.activeFile.filePath.slice(1)
+    : data.activeFile.filePath;
+  const absolutePath = path.join(process.cwd(), 'public', relativePath);
+
+  const canRegeneratePage1 =
+    data.document.approvalMode === 'normal' &&
+    data.items.length > 0 &&
+    !DRAFT_APPROVAL_STATUSES.has(status) &&
+    existsSync(absolutePath);
+
+  if (!canRegeneratePage1) {
+    // Tetap perbarui file_name unduhan agar konsisten dengan judul baru
+    await client.query(
+      `UPDATE procedure_files SET file_name = $1 WHERE id = $2`,
+      [downloadFileName, data.activeFile.id]
+    );
+    return { synced: true, regeneratedPdf: false };
+  }
+
+  const byRole: Record<RegularBarcodeRole, ApprovalPerson[]> = {
+    approved: [],
+    checked: [],
+    prepared: [],
+  };
+
+  for (const role of ['approved', 'checked', 'prepared'] as RegularBarcodeRole[]) {
+    const roleItems = data.items
+      .filter(i => i.role === role)
+      .sort((a, b) => a.indexInRole - b.indexInRole);
+    for (const item of roleItems) {
+      byRole[role].push({
+        nama: item.nama,
+        email: item.email,
+        verificationCode: item.verificationCode,
+        jabatan: item.jabatan || null,
+        unit: null,
+        customPosition: item.isCustomPosition ? item.position : null,
+      });
+    }
+  }
+
+  const smtpSettings = await getActiveSmtpSettings(client);
+  const appUrl = smtpSettings?.appUrl || '';
+
+  const newFirstPageBytes = await generateFirstPage({
+    nomorDokumen,
+    namaDokumen,
+    levelDokumen,
+    approved: byRole.approved,
+    checked: byRole.checked,
+    prepared: byRole.prepared,
+    appUrl,
+  });
+
+  const originalBytes = await readFile(absolutePath);
+  const updatedPdfBytes = await replaceFirstPage(originalBytes, newFirstPageBytes, namaDokumen);
+
+  await client.query('BEGIN');
+  try {
+    const versionRes = await client.query(
+      `SELECT COALESCE(MAX(version), 0) + 1 AS next_version
+       FROM procedure_files WHERE nomor_dokumen = $1`,
+      [nomorDokumen]
+    );
+    const nextVersion = Number(versionRes.rows[0].next_version);
+
+    await client.query(
+      `UPDATE procedure_files SET is_active = false WHERE nomor_dokumen = $1`,
+      [nomorDokumen]
+    );
+
+    const timestamp = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    const sanitizedName = downloadFileName
+      .replace(/[^a-zA-Z0-9.-]/g, '-')
+      .replace(/\.pdf$/i, '')
+      .slice(0, 80);
+    const diskFileName = `v${nextVersion}_${nomorDokumen}_${sanitizedName}_${timestamp}_title.pdf`;
+
+    const docDir = path.join(UPLOAD_DIR, nomorDokumen);
+    if (!existsSync(docDir)) {
+      await mkdir(docDir, { recursive: true });
+    }
+    const newFilePath = path.join(docDir, diskFileName);
+    await writeFile(newFilePath, updatedPdfBytes);
+
+    const dbPath = `/uploads/documents/${nomorDokumen}/${diskFileName}`;
+
+    const insertFileRes = await client.query(
+      `INSERT INTO procedure_files
+         (nomor_dokumen, file_name, file_path, file_size, mime_type, version, uploaded_by)
+       VALUES ($1, $2, $3, $4, 'application/pdf', $5, 'admin')
+       RETURNING id`,
+      [nomorDokumen, downloadFileName, dbPath, updatedPdfBytes.length, nextVersion]
+    );
+    const newFileId = insertFileRes.rows[0].id;
+
+    if (data.cycleId && !String(data.activeFile.filePath || '').includes('_stamped.pdf')) {
+      await client.query(
+        `UPDATE procedure_approval_cycles SET final_file_id = $1 WHERE id = $2`,
+        [newFileId, data.cycleId]
+      );
+    }
+
+    await client.query('COMMIT');
+    return { synced: true, regeneratedPdf: true, version: nextVersion };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  }
 }

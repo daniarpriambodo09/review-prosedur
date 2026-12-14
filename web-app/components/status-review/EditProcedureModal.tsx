@@ -618,6 +618,7 @@ export default function EditProcedureModal({
   });
   const [isSaving, setIsSaving] = useState(false);
   const [error,    setError]    = useState('');
+  const [syncPdfTitle, setSyncPdfTitle] = useState(true);
   const [visible,  setVisible]  = useState(false);
 
   // 🆕 BARU: state untuk daftar prepared/checked/approved
@@ -683,6 +684,7 @@ export default function EditProcedureModal({
       });
 
       setManagers(parseManagerString(initialMgrName, initialMgrEmail));
+      setSyncPdfTitle(true);
       setError('');
     }
   }, [procedure]);
@@ -847,6 +849,7 @@ export default function EditProcedureModal({
             blockActivity:          values.blockActivity,
             managerName:            finalManagerNames,
             managerEmail:           finalManagerEmails,
+            syncPdfTitle,
           }),
         }
       );
@@ -989,6 +992,18 @@ export default function EditProcedureModal({
                   maxRows={5}
                   className={fieldCls}
                 />
+                <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={syncPdfTitle}
+                    onChange={e => setSyncPdfTitle(e.target.checked)}
+                    disabled={isSaving}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    Perbarui juga judul pada halaman 1 PDF &amp; nama file unduhan (dokumen reguler ter-generate)
+                  </span>
+                </label>
               </div>
 
               {/* Nomor Dokumen */}

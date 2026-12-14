@@ -114,6 +114,7 @@ export async function GET(request: NextRequest) {
           COALESCE(c.approval_mode, 'normal') AS cycle_approval_mode,
           c.custom_barcode_positions AS cycle_barcode_positions
         FROM procedure_approval_cycles c
+        WHERE c.status != 'cancelled'
         ORDER BY c.nomor_dokumen, c.id DESC
       ),
       CombinedDocs AS (
@@ -1302,6 +1303,7 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     let cycleId = searchParams.get('cycleId');
     let nomorDokumen = searchParams.get('nomorDokumen');
+    let modeParam = searchParams.get('mode') === 'to_setting_approver' ? 'to_setting_approver' : 'to_relevan';
 
     // Jika parameter dikirim lewat JSON body
     if (!cycleId && !nomorDokumen) {
@@ -1309,6 +1311,7 @@ export async function DELETE(request: NextRequest) {
         const body = await request.json();
         if (body.cycleId) cycleId = String(body.cycleId);
         if (body.nomorDokumen) nomorDokumen = String(body.nomorDokumen);
+        if (body.mode === 'to_setting_approver') modeParam = 'to_setting_approver';
       } catch {
         // Abaikan jika tidak ada JSON body
       }
@@ -1363,20 +1366,24 @@ export async function DELETE(request: NextRequest) {
       [docNomor]
     );
 
-    // 2. Kembalikan status dokumen ke 'Relevan' (revisi tetap sama, TIDAK BERTAMBAH)
+    const targetStatus = modeParam === 'to_setting_approver' ? 'Menunggu Setting Approver' : 'Relevan';
+
+    // 2. Ubah status dokumen sesuai pilihan admin:
+    //    - 'to_setting_approver': kembali ke tab Perlu Approval (tetap tampil di menu Approval Dokumen)
+    //    - 'to_relevan'         : hentikan approval & kembalikan ke Status Prosedur (Relevan)
     await client.query(
       `UPDATE procedure_documents
-       SET status = 'Relevan', updated_at = CURRENT_TIMESTAMP
-       WHERE nomor_dokumen = $1`,
-      [docNomor]
+       SET status = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE nomor_dokumen = $2`,
+      [targetStatus, docNomor]
     );
 
-    // 4. Sinkronkan ke tabel document_reviews agar halaman status-review langsung konsisten 'Relevan'
+    // 3. Sinkronkan ke tabel document_reviews agar halaman status-review langsung konsisten
     await client.query(
       `UPDATE document_reviews
-       SET status = 'Relevan', updated_at = CURRENT_TIMESTAMP
-       WHERE nomor_dokumen = $1`,
-      [docNomor]
+       SET status = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE nomor_dokumen = $2`,
+      [targetStatus, docNomor]
     );
 
     await client.query('COMMIT');
@@ -1384,14 +1391,21 @@ export async function DELETE(request: NextRequest) {
     await logActivity({
       username: 'admin',
       activityType: 'update',
-      activityDescription: `Membatalkan alur approval untuk dokumen ${docNomor} (${docNama}). Status dikembalikan ke Relevan tanpa perubahan nomor revisi (tetap Rev. ${docRevisi}).`,
+      activityDescription:
+        modeParam === 'to_setting_approver'
+          ? `Mengembalikan dokumen ${docNomor} (${docNama}) ke tahap Perlu Approval (Menunggu Setting Approver) tanpa mengubah nomor revisi (tetap Rev. ${docRevisi}).`
+          : `Membatalkan alur approval untuk dokumen ${docNomor} (${docNama}). Status dikembalikan ke Relevan tanpa perubahan nomor revisi (tetap Rev. ${docRevisi}).`,
       targetType: 'procedure',
       targetId: docNomor,
     });
 
     return NextResponse.json({
       success: true,
-      message: `Tahap approval untuk dokumen ${docNomor} berhasil dibatalkan. Status dokumen telah kembali menjadi Relevan tanpa penambahan revisi.`,
+      mode: modeParam,
+      message:
+        modeParam === 'to_setting_approver'
+          ? `Dokumen ${docNomor} berhasil dikembalikan ke tab Perlu Approval untuk diatur ulang approvernya.`
+          : `Tahap approval untuk dokumen ${docNomor} berhasil dibatalkan. Status dokumen telah kembali menjadi Relevan di menu Status Prosedur.`,
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

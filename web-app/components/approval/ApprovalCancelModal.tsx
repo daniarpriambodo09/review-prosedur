@@ -1,9 +1,11 @@
 // components/approval/ApprovalCancelModal.tsx
 'use client';
 
-import React, { useState } from 'react';
-import { X, AlertTriangle, XCircle, RotateCcw, FileText, Loader2, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, AlertTriangle, XCircle, RotateCcw, Loader2, ArrowLeftCircle } from 'lucide-react';
 import { ApprovalDocumentItem } from './ApprovalTable';
+
+type CancelMode = 'to_setting_approver' | 'to_relevan';
 
 interface ApprovalCancelModalProps {
   isOpen: boolean;
@@ -18,8 +20,21 @@ export default function ApprovalCancelModal({
   document: doc,
   onSuccess,
 }: ApprovalCancelModalProps) {
+  const isAlreadySettingApprover =
+    doc?.documentStatus === 'Menunggu Setting Approver' ||
+    doc?.documentStatus === 'Menunggu Approval' ||
+    doc?.cycleStatus === 'setting_approver';
+
+  const [mode, setMode] = useState<CancelMode>('to_setting_approver');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && doc) {
+      setMode(isAlreadySettingApprover ? 'to_relevan' : 'to_setting_approver');
+      setError(null);
+    }
+  }, [isOpen, doc, isAlreadySettingApprover]);
 
   if (!isOpen || !doc) return null;
 
@@ -44,6 +59,7 @@ export default function ApprovalCancelModal({
         params.set('cycleId', String(doc.cycleId));
       }
       params.set('nomorDokumen', doc.nomorDokumen);
+      params.set('mode', mode);
 
       const res = await fetch(`/review-prosedur/api/approval-dokumen?${params.toString()}`, {
         method: 'DELETE',
@@ -133,15 +149,67 @@ export default function ApprovalCancelModal({
             </div>
           </div>
 
-          {/* Alert Peringatan Penegasan Status Relevan & Revisi */}
-          <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80 text-rose-900 text-xs leading-relaxed">
-            <AlertTriangle size={16} className="shrink-0 mt-0.5 text-rose-600" />
-            <div>
-              <p className="font-semibold">Perhatian:</p>
-              <p className="text-rose-800/90 mt-0.5">
-                Alur approval yang sedang berjalan akan dihentikan seketika. Status dokumen akan langsung dikembalikan menjadi <strong className="font-bold text-rose-950 underline decoration-rose-400">RELEVAN</strong> tanpa menambah jumlah nomor revisi.
-              </p>
-            </div>
+          {/* Pilihan Aksi Pengembalian */}
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Pilih Tujuan Pengembalian Dokumen
+            </p>
+
+            {!isAlreadySettingApprover && (
+              <label
+                onClick={() => !submitting && setMode('to_setting_approver')}
+                className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition-all ${
+                  mode === 'to_setting_approver'
+                    ? 'bg-indigo-50/80 border-indigo-400 ring-2 ring-indigo-500/15'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="cancelMode"
+                  checked={mode === 'to_setting_approver'}
+                  onChange={() => setMode('to_setting_approver')}
+                  disabled={submitting}
+                  className="mt-0.5 accent-indigo-600"
+                />
+                <div className="flex-1">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                    <ArrowLeftCircle size={14} className="text-indigo-600 shrink-0" />
+                    <span>Kembalikan ke Tab &quot;Perlu Approval&quot;</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Dokumen <strong>tetap tampil di menu Approval Dokumen</strong> (tab Perlu Approval) agar Anda dapat mengatur ulang approver atau mode Approval Biasa/Khusus.
+                  </p>
+                </div>
+              </label>
+            )}
+
+            <label
+              onClick={() => !submitting && setMode('to_relevan')}
+              className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition-all ${
+                mode === 'to_relevan'
+                  ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-500/15'
+                  : 'bg-white border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <input
+                type="radio"
+                name="cancelMode"
+                checked={mode === 'to_relevan'}
+                onChange={() => setMode('to_relevan')}
+                disabled={submitting}
+                className="mt-0.5 accent-rose-600"
+              />
+              <div className="flex-1">
+                <div className="flex items-center gap-1.5 font-bold text-rose-900">
+                  <AlertTriangle size={14} className="text-rose-600 shrink-0" />
+                  <span>Batalkan &amp; Kembalikan ke Status &quot;RELEVAN&quot;</span>
+                </div>
+                <p className="text-[11px] text-rose-800/90 mt-0.5 leading-relaxed">
+                  Alur approval dihentikan penuh. Dokumen akan <strong>keluar dari antrean Approval Dokumen</strong> dan kembali menjadi dokumen aktif (<strong className="underline decoration-rose-400">RELEVAN</strong>) di menu <strong>Status Prosedur</strong> (tanpa menambah revisi).
+                </p>
+              </div>
+            </label>
           </div>
         </div>
 
@@ -153,23 +221,32 @@ export default function ApprovalCancelModal({
             disabled={submitting}
             className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-all disabled:opacity-50"
           >
-            Batal
+            Tutup
           </button>
           <button
             type="button"
             onClick={handleConfirmCancel}
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 text-xs font-bold text-white hover:bg-rose-700 transition-all shadow-md shadow-rose-500/25 active:scale-95 disabled:opacity-50"
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white transition-all shadow-md active:scale-95 disabled:opacity-50 ${
+              mode === 'to_setting_approver'
+                ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-500/25'
+                : 'bg-rose-600 hover:bg-rose-700 shadow-rose-500/25'
+            }`}
           >
             {submitting ? (
               <>
                 <Loader2 size={13} className="animate-spin" />
-                <span>Membatalkan...</span>
+                <span>Memproses...</span>
+              </>
+            ) : mode === 'to_setting_approver' ? (
+              <>
+                <ArrowLeftCircle size={13} />
+                <span>Kembalikan ke Perlu Approval</span>
               </>
             ) : (
               <>
                 <RotateCcw size={13} />
-                <span>Ya, Batalkan Approval</span>
+                <span>Ya, Batalkan ke Relevan</span>
               </>
             )}
           </button>

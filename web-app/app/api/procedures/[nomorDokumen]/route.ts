@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { logActivity } from '@/lib/activityLogger';
+import { syncRegularPdfTitleAfterEdit } from '@/lib/regularBarcode';
 
 // PATCH — Update data prosedur (edit inline dari tabel)
 export async function PATCH(
@@ -28,6 +29,7 @@ export async function PATCH(
       blockActivity, // 🆕
       managerName,   // 🆕
       managerEmail,  // 🆕
+      syncPdfTitle = true,
     } = body;
 
     if (!namaDokumen || !levelDokumen || !owner || !pic) {
@@ -36,6 +38,12 @@ export async function PATCH(
         { status: 400 }
       );
     }
+
+    const prevDocRes = await client.query(
+      'SELECT nama_dokumen, level_dokumen FROM procedure_documents WHERE nomor_dokumen = $1',
+      [nomorDokumen]
+    );
+    const prevDoc = prevDocRes.rows[0] || null;
 
     await client.query('BEGIN');
 
@@ -152,10 +160,36 @@ export async function PATCH(
 
     const row = result.rows[0];
 
+    // Sinkronkan perubahan Judul / Nomor / Level ke halaman 1 PDF reguler & file_name unduhan
+    let pdfSyncResult: { synced: boolean; regeneratedPdf: boolean; version?: number } = {
+      synced: false,
+      regeneratedPdf: false,
+    };
+    const titleOrMetaChanged =
+      !prevDoc ||
+      prevDoc.nama_dokumen !== row.nama_dokumen ||
+      prevDoc.level_dokumen !== row.level_dokumen ||
+      finalNomor !== nomorDokumen;
+
+    if (syncPdfTitle && titleOrMetaChanged) {
+      try {
+        pdfSyncResult = await syncRegularPdfTitleAfterEdit(client, {
+          nomorDokumen: row.nomor_dokumen,
+          namaDokumen: row.nama_dokumen,
+          levelDokumen: row.level_dokumen,
+          status: row.status,
+        });
+      } catch (syncErr) {
+        console.error('Warning: gagal sinkronisasi PDF setelah Edit Data:', syncErr);
+      }
+    }
+
     await logActivity({
       username: 'admin',
       activityType: 'update',
-      activityDescription: `Update prosedur ${namaDokumen} (${nomorDokumen})`,
+      activityDescription: pdfSyncResult.regeneratedPdf
+        ? `Update prosedur ${namaDokumen} (${nomorDokumen}) & perbarui halaman 1 PDF (versi ${pdfSyncResult.version})`
+        : `Update prosedur ${namaDokumen} (${nomorDokumen})`,
       targetType: 'procedure',
       targetId: finalNomor,
     });
@@ -174,6 +208,8 @@ export async function PATCH(
       managerName: row.manager_name,
       managerEmail: row.manager_email,
       status: row.status,
+      pdfSynced: pdfSyncResult.synced,
+      pdfRegenerated: pdfSyncResult.regeneratedPdf,
     });
   } catch (error: any) {
     await client.query('ROLLBACK');

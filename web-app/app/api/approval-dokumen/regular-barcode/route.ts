@@ -16,6 +16,7 @@ import { getActiveSmtpSettings } from '@/lib/mailer';
 import { generateFirstPage, type ApprovalPerson } from '@/lib/pdfFirstPage';
 import { replaceFirstPage } from '@/lib/pdfMerge';
 import {
+  buildSafeDownloadFileName,
   loadRegularBarcodeData,
   type RegularBarcodeItem,
   type RegularBarcodeOverridesPayload,
@@ -25,18 +26,6 @@ import {
 export const dynamic = 'force-dynamic';
 
 const UPLOAD_DIR = path.join(process.cwd(), 'public', 'uploads', 'documents');
-
-function buildSafeDownloadFileName(nomorDokumen: string, namaDokumen: string): string {
-  const sanitize = (val: string) =>
-    val
-      .replace(/[\\/:*?"<>|]+/g, '-')
-      .replace(/\s+/g, ' ')
-      .trim();
-  const safeNomor = sanitize(nomorDokumen);
-  const safeTitle = sanitize(namaDokumen);
-  const base = safeTitle ? `${safeNomor} - ${safeTitle}` : safeNomor;
-  return `${base.slice(0, 180)}.pdf`;
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET: Ambil daftar barcode halaman 1 + koordinat default/custom dokumen reguler
