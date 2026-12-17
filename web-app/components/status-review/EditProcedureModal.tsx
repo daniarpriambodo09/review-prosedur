@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ProcedureDocument } from '@/data/procedures/all-procedures';
+import { extractDateYYYYMMDD } from '@/lib/dateUtils';
 import { ShieldCheck, RotateCcw, Plus, Trash2, Users } from 'lucide-react';
 
 interface EditProcedureModalProps {
@@ -673,7 +674,7 @@ export default function EditProcedureModal({
         namaDokumen:            procedure.namaDokumen,
         nomorDokumen:           procedure.nomorDokumen,
         levelDokumen:           procedure.levelDokumen,
-        tanggalSelesaiApproval: procedure.tanggalSelesaiApproval?.slice(0, 10) ?? '',
+        tanggalSelesaiApproval: extractDateYYYYMMDD(procedure.tanggalSelesaiApproval),
         revisi:                 String(procedure.revisi ?? '0'),
         owner:                  procedure.owner,
         pic:                    procedure.pic,
@@ -904,7 +905,7 @@ export default function EditProcedureModal({
   const changedFields = procedure
     ? (Object.keys(values) as (keyof EditValues)[]).filter(key => {
         const orig = key === 'tanggalSelesaiApproval'
-          ? (procedure.tanggalSelesaiApproval?.slice(0, 10) ?? '')
+          ? extractDateYYYYMMDD(procedure.tanggalSelesaiApproval)
           : String((procedure as any)[key] ?? '');
         return values[key] !== orig;
       })

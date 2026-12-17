@@ -60,6 +60,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool, { formatTimestampLocal } from '@/lib/db';
 import { logActivity } from '@/lib/activityLogger';
+import { extractDateYYYYMMDD, parseDateParts } from '@/lib/dateUtils';
 
 // Status yang TIDAK PERNAH disentuh chain auto-status di bawah ini.
 // CATATAN: 'Relevan' & 'Telah dibaca' SENGAJA tidak dimasukkan ke sini —
@@ -88,9 +89,9 @@ function dateOnly(d: Date): Date {
 }
 
 function dayMonthOf(tanggal: string): { month: number; day: number } | null {
-  const d = new Date(tanggal);
-  if (isNaN(d.getTime())) return null;
-  return { month: d.getMonth(), day: d.getDate() };
+  const parts = parseDateParts(tanggal);
+  if (!parts) return null;
+  return { month: parts.month, day: parts.day };
 }
 
 // Kemunculan hari-bulan (abaikan tahun asli) yang PALING DEKAT dan >= reference.
@@ -332,22 +333,26 @@ async function autoExpireAtDeadline(
   );
 
   let pastDeadline: boolean;
+  let effectiveDeadlineTs: string | null = null;
   if (scheduleResult.rows.length > 0 && scheduleResult.rows[0].cycle_deadline_at) {
     pastDeadline = new Date() >= new Date(scheduleResult.rows[0].cycle_deadline_at);
+    effectiveDeadlineTs = scheduleResult.rows[0].cycle_deadline_at;
   } else {
     // Fallback — jadwal lama yang dibuat sebelum kolom cycle_deadline_at ada.
     // Akan otomatis terisi begitu jadwal ini di-reset (reaktivasi tahunan
     // atau Atur Jadwal manual), setelah itu tidak lagi lewat jalur ini.
     pastDeadline = isPastDeadline(tanggal);
+    const ymd = extractDateYYYYMMDD(tanggal);
+    if (ymd) effectiveDeadlineTs = `${ymd} 00:00:00`;
   }
 
   if (!pastDeadline) return status;
 
   await client.query(
     `UPDATE procedure_documents
-     SET status = 'Relevan', updated_at = CURRENT_TIMESTAMP
+     SET status = 'Relevan', updated_at = COALESCE($3::timestamp, CURRENT_TIMESTAMP)
      WHERE nomor_dokumen = $1 AND status = $2`,
-    [nomorDokumen, status]
+    [nomorDokumen, status, effectiveDeadlineTs]
   );
   // Tandai schedule lama selesai (biar tidak terus dicoba kirim kalau masih pending)
   await client.query(

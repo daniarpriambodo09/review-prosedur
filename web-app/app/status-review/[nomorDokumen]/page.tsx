@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useDialog } from '@/contexts/DialogContext';
+import { parseDateParts } from '@/lib/dateUtils';
 import {
   ProcedureDocument,
   StatusType,
@@ -48,10 +49,10 @@ import {
 // tampil di sini selalu konsisten dengan tabel.
 // =============================================================================
 function formatToDDMonYYYY(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
+  const parts = parseDateParts(iso);
+  if (!parts) return iso;
   const M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  return `${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}`;
+  return `${parts.day}-${M[parts.month]}-${parts.year}`;
 }
 
 interface EmailSchedule {
@@ -87,15 +88,33 @@ function resolveDisplayStatus(doc: ProcedureDocument, schedule: EmailSchedule | 
 // =============================================================================
 function formatSentDateTime(dateStr?: string | null): string | null {
   if (!dateStr) return null;
-  const d = new Date(dateStr);
+  const trimmed = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parts = parseDateParts(trimmed);
+    if (!parts) return null;
+    const dLocal = new Date(parts.year, parts.month, parts.day, 0, 0, 0);
+    const dateFormatted = dLocal.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    return `${dateFormatted}, 00:00 WIB`;
+  }
+  let parsedDateStr = trimmed;
+  if (!parsedDateStr.endsWith('Z') && !parsedDateStr.includes('+')) {
+    parsedDateStr = parsedDateStr.replace(' ', 'T') + '+07:00';
+  }
+  const d = new Date(parsedDateStr);
   if (isNaN(d.getTime())) return null;
 
   const dateFormatted = d.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Jakarta',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   });
   const timeFormatted = d.toLocaleTimeString('id-ID', {
+    timeZone: 'Asia/Jakarta',
     hour: '2-digit',
     minute: '2-digit',
   }).replace('.', ':');
@@ -115,6 +134,7 @@ function getStatusTimeInfo(
     lastReviewedAt?: string | null;
     revisionRequestedAt?: string | null;
     scheduledEmailAt?: string | null;
+    tanggalSelesaiApproval?: string | null;
     updatedAt?: string | null;
     createdAt?: string | null;
   } | null,
@@ -132,7 +152,7 @@ function getStatusTimeInfo(
       break;
 
     case 'Relevan':
-      targetDateStr = doc?.lastReviewedAt || doc?.updatedAt || doc?.createdAt;
+      targetDateStr = doc?.lastReviewedAt || doc?.tanggalSelesaiApproval || doc?.updatedAt || doc?.createdAt;
       labelPrefix = doc?.lastReviewedAt ? 'Direview relevan pada' : 'Status relevan sejak';
       break;
 

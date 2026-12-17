@@ -26,25 +26,25 @@ import {
 import RevisionNotesModal from '@/components/status-review/RevisionNotesModal';
 import { FileClock } from 'lucide-react';
 import { useDialog } from '@/contexts/DialogContext';
+import { extractDateYYYYMMDD, parseDateParts } from '@/lib/dateUtils';
 
 // =============================================================================
-// Helpers — TIDAK DIUBAH
+// Helpers — Zona waktu aman (WIB)
 // =============================================================================
 function formatToDDMonYYYY(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
+  const parts = parseDateParts(iso);
+  if (!parts) return iso;
   const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}`;
+  return `${parts.day}-${M[parts.month]}-${parts.year}`;
 }
 
 function isInReviewRange(tanggalApproval: string): boolean {
-  if (!tanggalApproval) return false;
-  const d = new Date(tanggalApproval);
-  if (isNaN(d.getTime())) return false;
+  const parts = parseDateParts(tanggalApproval);
+  if (!parts) return false;
   const now = new Date();
-  const expiry = new Date(d.getFullYear(), d.getMonth() + 2, d.getDate());
+  const expiry = new Date(parts.year, parts.month + 2, parts.day);
   if (now >= expiry) return false;
-  const schedDate = new Date(d.getFullYear(), d.getMonth() - 2, 1);
+  const schedDate = new Date(parts.year, parts.month - 2, 1);
   const schedYM = schedDate.getFullYear() * 12 + schedDate.getMonth();
   const nowYM = now.getFullYear() * 12 + now.getMonth();
   if (nowYM < schedYM) return false;
@@ -116,9 +116,22 @@ function resolveDisplayStatus(
 // =============================================================================
 function formatSentDateTime(dateStr?: string | null): string | null {
   if (!dateStr) return null;
-  let parsedDateStr = dateStr;
-  if (typeof dateStr === 'string' && !dateStr.endsWith('Z') && !dateStr.includes('+')) {
-    parsedDateStr = dateStr.replace(' ', 'T') + '+07:00';
+  const trimmed = String(dateStr).trim();
+  // Jika berupa tanggal murni 'YYYY-MM-DD' (mis. dari kolom DATE), parse tanpa geser UTC
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parts = parseDateParts(trimmed);
+    if (!parts) return null;
+    const dLocal = new Date(parts.year, parts.month, parts.day, 0, 0, 0);
+    const dateFormatted = dLocal.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    return `${dateFormatted}, 00:00 WIB`;
+  }
+  let parsedDateStr = trimmed;
+  if (!parsedDateStr.endsWith('Z') && !parsedDateStr.includes('+')) {
+    parsedDateStr = parsedDateStr.replace(' ', 'T') + '+07:00';
   }
   const d = new Date(parsedDateStr);
   if (isNaN(d.getTime())) return null;
@@ -153,6 +166,7 @@ function getStatusTimeInfo(
     managerEmailScheduledAt?: string | null;
     managerEmailSentAt?: string | null;
     managerName?: string | null;
+    tanggalSelesaiApproval?: string | null;
     updatedAt?: string | null;
     createdAt?: string | null;
   } | null,
@@ -178,7 +192,7 @@ function getStatusTimeInfo(
   } else {
     switch (status) {
       case 'Relevan':
-        targetDateStr = doc?.lastReviewedAt || doc?.updatedAt || doc?.createdAt;
+        targetDateStr = doc?.lastReviewedAt || doc?.tanggalSelesaiApproval || doc?.updatedAt || doc?.createdAt;
         labelPrefix = doc?.lastReviewedAt ? 'Direview relevan pada' : 'Status relevan sejak';
         break;
 
@@ -1070,8 +1084,8 @@ export default function StatusReviewPage() {
             doc.status.startsWith('Belum dikirim') ||
             doc.status.startsWith('Telah terkirim')
           ) return doc;
-          const docDate = new Date(doc.tanggalSelesaiApproval);
-          const approvalMonth = isNaN(docDate.getTime()) ? new Date().getMonth() : docDate.getMonth();
+          const docParts = parseDateParts(doc.tanggalSelesaiApproval);
+          const approvalMonth = docParts ? docParts.month : new Date().getMonth();
           const review = await getDocumentReview(doc.nomorDokumen, approvalMonth);
           if (review && ['Relevan', 'Revisi', 'Obsolete'].includes(review.status)) {
             return {
@@ -1406,13 +1420,13 @@ export default function StatusReviewPage() {
     }
     if (monthFilter !== '') {
       const sel = parseInt(monthFilter);
-      result = result.filter(row => new Date(row.tanggalSelesaiApproval).getMonth() === sel);
+      result = result.filter(row => parseDateParts(row.tanggalSelesaiApproval)?.month === sel);
     }
     if (sortKey && sortDir) {
       result = [...result].sort((a, b) => {
         const dir = sortDir === 'asc' ? 1 : -1;
         if (sortKey === 'tanggalSelesaiApproval')
-          return (new Date(a.tanggalSelesaiApproval).getTime() - new Date(b.tanggalSelesaiApproval).getTime()) * dir;
+          return extractDateYYYYMMDD(a.tanggalSelesaiApproval).localeCompare(extractDateYYYYMMDD(b.tanggalSelesaiApproval)) * dir;
         if (sortKey === 'levelDokumen' || sortKey === 'revisi')
           return ((parseInt(a[sortKey]) || 0) - (parseInt(b[sortKey]) || 0)) * dir;
         if (sortKey === 'nomorDokumen')

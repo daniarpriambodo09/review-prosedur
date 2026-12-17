@@ -1,6 +1,11 @@
 // lib/db.ts
 
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+// Pastikan kolom bertipe DATE (OID 1082) selalu dikembalikan sebagai string
+// mentah 'YYYY-MM-DD' oleh node-postgres, bukan objek Date lokal yang akan
+// bergeser -7 jam ke hari sebelumnya saat di-serialize menjadi UTC ISO.
+types.setTypeParser(1082, (val: string) => val);
 
 // Buat connection pool
 const pool = new Pool({

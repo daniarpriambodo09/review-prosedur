@@ -89,7 +89,7 @@ function getStatusDateTime(status: string, doc: any): string | null {
   } else {
     switch (status) {
       case 'Relevan':
-        targetDate = effectiveLastReviewedAt || effectiveUpdatedAt || doc.created_at;
+        targetDate = effectiveLastReviewedAt || doc.tanggal_selesai_approval_text || doc.tanggal_selesai_approval || effectiveUpdatedAt || doc.created_at;
         break;
       case 'Revisi':
         targetDate = doc.request_revisi_at || effectiveLastReviewedAt || effectiveUpdatedAt;

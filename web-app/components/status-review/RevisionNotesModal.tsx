@@ -10,6 +10,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { X, Plus, Pencil, Trash2, FileClock, Info } from 'lucide-react';
 import { useDialog } from '@/contexts/DialogContext';
+import { extractDateYYYYMMDD } from '@/lib/dateUtils';
 
 interface RevisionEntry {
   id: number;
@@ -97,7 +98,7 @@ export default function RevisionNotesModal({
     setForm({
       revNo: entry.revNo,
       catatanPerubahan: entry.catatanPerubahan,
-      tanggalSelesaiApproval: entry.tanggalSelesaiApproval ? entry.tanggalSelesaiApproval.slice(0, 10) : '',
+      tanggalSelesaiApproval: extractDateYYYYMMDD(entry.tanggalSelesaiApproval),
       oleh: entry.oleh || '',
     });
     setFormMode(entry.id);
